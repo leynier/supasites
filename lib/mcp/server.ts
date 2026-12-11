@@ -14,10 +14,12 @@ import {
   type Comment,
   type FeedbackItem,
   type PageSummary,
+  type RelatedPage,
   type Supabase,
 } from "@/lib/pages";
 import { listVersions, rollbackPage } from "@/lib/pages/versions";
 import { searchPages } from "@/lib/pages/search";
+import { relatedPages } from "@/lib/pages/related";
 import { listOpenFeedback, replyToComment, resolveComment } from "@/lib/pages/feedback";
 import { WIDGET_URI, registerWidget } from "@/lib/mcp/widget";
 import { registerAccountTools } from "@/lib/mcp/tools-account";
@@ -47,7 +49,8 @@ export const SERVER_INSTRUCTIONS = [
   "To update a page, call publish_page again with its slug: that publishes a new version at the same URL. Do not publish a duplicate page. list_versions and rollback_page restore an older version.",
   "Feedback loop: list_open_feedback, fix the page, publish_page with the same slug, then reply_to_comment saying what changed and resolve_comment.",
   "delete_page is permanent: ask the user before deleting a page.",
-  "whoami shows the signed-in account; search_pages finds your pages and public pages by text.",
+  "whoami shows the signed-in account; search_pages finds your pages and public pages by words and by meaning (mode hybrid, the default; or text or semantic); related_pages lists pages similar to one page.",
+  "publish_page with expires_in_days makes a temporary page that is deleted automatically after that many days.",
 ].join("\n");
 
 /** The app origin for links: NEXT_PUBLIC_SITE_URL, else the request's public origin. */
@@ -86,6 +89,28 @@ async function openCommentsOf(supabase: Supabase, slug: string): Promise<OpenCom
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, 3)
     .map(({ id, body, authorName, anchor, createdAt }) => ({ id, body, authorName, anchor, createdAt }));
+}
+
+/** Up to 3 pages similar to `slug` for the card widget; [] (logged) when unavailable, never fails the tool. */
+async function relatedOf(supabase: Supabase, slug: string, origin: string): Promise<RelatedPage[]> {
+  try {
+    return await relatedPages(supabase, slug, 3, { origin });
+  } catch (error) {
+    console.error("[mcp] related pages lookup failed:", error);
+    return [];
+  }
+}
+
+function relatedLine(related: RelatedPage[]): string {
+  if (!related.length) return "";
+  const items = related.map((r) => `"${r.title}" (${r.slug}, ${Math.round(r.similarity * 100)}%)`);
+  return `\nRelated: ${items.join(", ")}`;
+}
+
+function expiryText(days: number | undefined, expiresAt: string | null | undefined): string {
+  if (days === undefined) return "";
+  const at = expiresAt ?? new Date(Date.now() + days * 86_400_000).toISOString();
+  return ` It will be deleted automatically in ${days} day${days === 1 ? "" : "s"} (${at.slice(0, 10)}).`;
 }
 
 function oneLine(value: string, max = 240): string {
@@ -167,7 +192,7 @@ export function registerSupaSites(server: McpServer, requestOrigin: string): voi
     {
       title: "Publish page",
       description:
-        "Publish an HTML or Markdown page (at most 512 KiB) and get a shareable link. Pass `slug` of one of your pages to publish a new version of it at the same URL (the previous versions are kept); do that instead of publishing a duplicate. HTML is served as is in a sandbox (scripts allowed); Markdown is rendered to a readable page. Returns the page with its URL; share that URL with the user.",
+        "Publish an HTML or Markdown page (at most 512 KiB) and get a shareable link. Pass `slug` of one of your pages to publish a new version of it at the same URL (the previous versions are kept); do that instead of publishing a duplicate. HTML is served as is in a sandbox (scripts allowed); Markdown is rendered to a readable page. Pass `expires_in_days` for a temporary page. Returns the page with its URL and up to 3 related pages; share the URL with the user.",
       inputSchema: z.object({
         title: titleSchema.describe("Page title shown in the viewer and lists (1 to 200 characters)."),
         content: contentSchema.describe(
@@ -180,6 +205,15 @@ export function registerSupaSites(server: McpServer, requestOrigin: string): voi
             "Default `unlisted` for a new page; unchanged on republish when omitted. Use `public` only if the user asked for it.",
           ),
         slug: slugSchema.optional().describe("Republish: the slug of one of your pages. Omit to create a new page."),
+        expires_in_days: z
+          .number()
+          .int("expires_in_days must be an integer")
+          .min(1, "expires_in_days must be at least 1")
+          .max(365, "expires_in_days must be at most 365")
+          .optional()
+          .describe(
+            "Delete the page automatically after this many days (1 to 365), for temporary pages. Omit to keep it until deleted.",
+          ),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       _meta: widgetMeta("Publishing page…", "Page published"),
@@ -189,10 +223,18 @@ export function registerSupaSites(server: McpServer, requestOrigin: string): voi
         ctx,
         "publish_page",
         async (supabase) => {
-          const page = await publishPage(supabase, args, { origin });
+          const { expires_in_days: expiresInDays, ...input } = args;
+          const page = await publishPage(supabase, { ...input, expiresInDays }, { origin });
           const verb = page.created ? "Published" : `Published version ${page.version} of`;
-          const openComments = page.created ? [] : await openCommentsOf(supabase, page.slug);
-          return text(`${verb} "${page.title}" (${page.visibility}): ${page.url}`, { page, openComments });
+          // publishPage awaits the page embedding, so related pages are already available.
+          const [openComments, related] = await Promise.all([
+            page.created ? Promise.resolve([]) : openCommentsOf(supabase, page.slug),
+            relatedOf(supabase, page.slug, origin),
+          ]);
+          return text(
+            `${verb} "${page.title}" (${page.visibility}): ${page.url}${expiryText(expiresInDays, page.expiresAt)}${relatedLine(related)}`,
+            { page, openComments, related },
+          );
         },
         {
           notFound: args.slug ? pageOr(args.slug) : undefined,
@@ -230,7 +272,7 @@ export function registerSupaSites(server: McpServer, requestOrigin: string): voi
     {
       title: "Get page",
       description:
-        "Get one page by slug: title, format, visibility, current version, owner, URL, number of open comments and the 3 newest open comments. Use list_open_feedback to read all of its open feedback.",
+        "Get one page by slug: title, format, visibility, current version, owner, URL, number of open comments, the 3 newest open comments and up to 3 related pages. Use list_open_feedback to read all of its open feedback.",
       inputSchema: z.object({ slug: slugSchema }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       _meta: widgetMeta("Opening page…", "Page opened"),
@@ -242,8 +284,11 @@ export function registerSupaSites(server: McpServer, requestOrigin: string): voi
         async (supabase) => {
           const page = await getPage(supabase, slug, { origin });
           if (!page) return errorResult(pageNotFound(slug));
-          const openComments = await openCommentsOf(supabase, page.slug);
-          return text(summaryLine(page).slice(2), { page, openComments });
+          const [openComments, related] = await Promise.all([
+            openCommentsOf(supabase, page.slug),
+            relatedOf(supabase, page.slug, origin),
+          ]);
+          return text(`${summaryLine(page).slice(2)}${relatedLine(related)}`, { page, openComments, related });
         },
         { notFound: pageOr(slug) },
       ),
@@ -383,24 +428,63 @@ export function registerSupaSites(server: McpServer, requestOrigin: string): voi
     {
       title: "Search pages",
       description:
-        "Full-text search over your pages and public pages, best match first. Supports quoted phrases, `or` and `-word`. Each result has its URL and a snippet with the matches wrapped in « and ».",
+        "Search your pages and public pages, best match first. `hybrid` (default) combines full-text and semantic search; `text` matches words (quoted phrases, `or` and `-word`); `semantic` matches meaning even without shared words. Each result has its URL and a snippet (full-text matches are wrapped in « and »).",
       inputSchema: z.object({
-        query: querySchema.describe("Words or a quoted phrase to search for (1 to 200 characters)."),
+        query: querySchema.describe("Words, a quoted phrase or a description of what to find (1 to 200 characters)."),
         limit: limitSchema.optional().describe("Maximum results, 1 to 50 (default 10)."),
+        mode: z
+          .enum(["text", "semantic", "hybrid"])
+          .optional()
+          .describe("`hybrid` (default): words and meaning; `text`: words only; `semantic`: meaning only."),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       _meta: { ...widgetMeta("Searching pages…", "Search done", APP_CALLABLE), "openai/widgetAccessible": true },
     },
-    async ({ query, limit }, ctx) =>
+    async ({ query, limit, mode }, ctx) =>
       withUser(ctx, "search_pages", async (supabase) => {
-        const pages = await searchPages(supabase, query, { limit, origin });
+        const pages = await searchPages(supabase, query, { limit, mode: mode ?? "hybrid", origin });
         const message = pages.length
           ? `${pages.length} result${pages.length === 1 ? "" : "s"} for "${query}":\n${pages
               .map((p) => `${summaryLine(p)}\n  ${oneLine(p.snippet)}`)
               .join("\n")}`
           : `No pages match "${query}".`;
-        return text(message, { query, pages });
+        return text(message, { query, mode: mode ?? "hybrid", pages });
       }),
+  );
+
+  server.registerTool(
+    "related_pages",
+    {
+      title: "Related pages",
+      description:
+        "List pages similar in meaning to one page (your pages and public pages), most similar first, with their URL and similarity from 0 to 1. Empty when the page was published before semantic search existed or is still being indexed.",
+      inputSchema: z.object({
+        slug: slugSchema,
+        limit: z
+          .number()
+          .int("limit must be an integer")
+          .min(1, "limit must be at least 1")
+          .max(20, "limit must be at most 20")
+          .optional()
+          .describe("Maximum pages, 1 to 20 (default 5)."),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ slug, limit }, ctx) =>
+      withUser(
+        ctx,
+        "related_pages",
+        async (supabase) => {
+          const related = await relatedPages(supabase, slug, limit ?? 5, { origin });
+          const message = related.length
+            ? `${related.length} page${related.length === 1 ? "" : "s"} related to ${slug}:\n${related
+                .map((r) => `- "${r.title}" (${r.slug}, similarity ${r.similarity.toFixed(2)}) ${r.url}`)
+                .join("\n")}`
+            : `No related pages found for ${slug}.`;
+          return text(message, { slug, related });
+        },
+        { notFound: pageOr(slug) },
+      ),
   );
 
   server.registerTool(
