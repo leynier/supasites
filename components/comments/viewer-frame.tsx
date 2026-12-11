@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { useComments } from "./comments-provider";
 import { quotableAnchor } from "./thread-utils";
@@ -20,6 +20,8 @@ function parseAnchor(data: Record<string, unknown>): Anchor | null {
     suffix: typeof suffix === "string" ? suffix.slice(0, MAX_CONTEXT) : "",
   };
 }
+
+type HighlightAnchor = Anchor & { id: string };
 
 function sameAnchor(a: Anchor | null, b: Anchor) {
   return (
@@ -44,6 +46,9 @@ export function ViewerFrame({ src, title }: { src: string; title: string }) {
     setPanelOpen,
     revealThread,
   } = useComments();
+
+  // Latest anchors for the bridge's `supasites:ready` handshake.
+  const anchorsRef = useRef<HighlightAnchor[]>([]);
 
   useEffect(() => {
     function onMessage(event: MessageEvent) {
@@ -83,15 +88,29 @@ export function ViewerFrame({ src, title }: { src: string; title: string }) {
           if (typeof message.id === "string") revealThread(message.id);
           return;
         }
+        case "supasites:ready": {
+          postToFrame({
+            type: "supasites:highlight",
+            anchors: anchorsRef.current,
+          });
+          return;
+        }
       }
     }
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [frameRef, composerRef, setPendingAnchor, setPanelOpen, revealThread]);
+  }, [
+    frameRef,
+    composerRef,
+    postToFrame,
+    setPendingAnchor,
+    setPanelOpen,
+    revealThread,
+  ]);
 
   // Open, top-level, anchored comments are highlighted in the page.
-  const anchors = useMemo(
+  const anchors = useMemo<HighlightAnchor[]>(
     () =>
       comments.flatMap((c) => {
         const anchor = quotableAnchor(c.anchor);
@@ -108,6 +127,10 @@ export function ViewerFrame({ src, title }: { src: string; title: string }) {
     [comments],
   );
   const anchorsKey = useMemo(() => JSON.stringify(anchors), [anchors]);
+
+  useEffect(() => {
+    anchorsRef.current = anchors;
+  }, [anchors]);
 
   // Also covers a frame that finished loading before hydration.
   useEffect(() => {
