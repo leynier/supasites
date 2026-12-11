@@ -12,16 +12,28 @@ export function supabaseIssuer(): string {
   return `${url}/auth/v1`;
 }
 
+/** Asymmetric algorithms Supabase signing keys use (the project's JWKS serves ES256). Never HS256. */
+const ALGORITHMS = ["ES256", "RS256"];
+
+/**
+ * Remote JWKS, cached per server instance. Keys are reused for 10 minutes; an unknown `kid`
+ * (key rotation) triggers a refetch at most every 30 seconds; a fetch gives up after 5 seconds.
+ */
 let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 function getJwks() {
-  jwks ??= createRemoteJWKSet(new URL(`${supabaseIssuer()}/.well-known/jwks.json`));
+  jwks ??= createRemoteJWKSet(new URL(`${supabaseIssuer()}/.well-known/jwks.json`), {
+    timeoutDuration: 5_000,
+    cooldownDuration: 30_000,
+    cacheMaxAge: 10 * 60_000,
+  });
   return jwks;
 }
 
 /**
  * Verifies a Supabase OAuth 2.1 access token for `withMcpAuth`.
- * Requires the `client_id` claim, so ordinary browser session tokens are rejected.
- * Returns undefined on any failure (withMcpAuth then answers 401).
+ * Pins the issuer and `aud: "authenticated"`, accepts only asymmetric signatures, rejects expired
+ * tokens (5 s clock tolerance) and requires the `client_id` claim, so ordinary browser session
+ * tokens are rejected. Returns undefined on any failure (withMcpAuth then answers 401).
  */
 export async function verifyToken(_req: Request, bearerToken?: string): Promise<AuthInfo | undefined> {
   if (!bearerToken) return undefined;
@@ -29,6 +41,8 @@ export async function verifyToken(_req: Request, bearerToken?: string): Promise<
     const { payload } = await jwtVerify(bearerToken, getJwks(), {
       issuer: supabaseIssuer(),
       audience: "authenticated",
+      algorithms: ALGORITHMS,
+      clockTolerance: 5,
       requiredClaims: ["sub", "exp", "client_id"],
     });
     const clientId = payload.client_id;
