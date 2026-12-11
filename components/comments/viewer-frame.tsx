@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+
+import { LiveReload } from "@/components/viewer/live-reload";
+import type { PageUpdatedPayload } from "@/components/viewer/use-page-channel";
 
 import { useComments } from "./comments-provider";
 import { quotableAnchor } from "./thread-utils";
@@ -37,7 +42,11 @@ function sameAnchor(a: Anchor | null, b: Anchor) {
  * Only messages from this frame whose type starts with `supasites:` are accepted.
  */
 export function ViewerFrame({ src, title }: { src: string; title: string }) {
+  const router = useRouter();
   const {
+    slug,
+    latestVersion,
+    selectedVersion,
     comments,
     frameRef,
     composerRef,
@@ -46,6 +55,28 @@ export function ViewerFrame({ src, title }: { src: string; title: string }) {
     setPanelOpen,
     revealThread,
   } = useComments();
+  const [reload, setReload] = useState(0);
+  const newestVersion = useRef(latestVersion);
+
+  useEffect(() => {
+    newestVersion.current = Math.max(newestVersion.current, latestVersion);
+  }, [latestVersion]);
+
+  const onUpdate = useCallback(
+    (version: number, reason: PageUpdatedPayload["reason"]) => {
+      if (!Number.isSafeInteger(version) || version < 1) return;
+      const advanced = version > newestVersion.current;
+      newestVersion.current = Math.max(newestVersion.current, version);
+      // Refresh the toolbar's latest version while preserving an older selection.
+      if (advanced) router.refresh();
+      if (selectedVersion !== null) return;
+      if (advanced || reason === "feedback") setReload((value) => value + 1);
+      if (advanced && reason !== "feedback") {
+        toast.success(`Updated to v${version} by the agent`);
+      }
+    },
+    [router, selectedVersion],
+  );
 
   // Latest anchors for the bridge's `supasites:ready` handshake.
   const anchorsRef = useRef<HighlightAnchor[]>([]);
@@ -141,15 +172,18 @@ export function ViewerFrame({ src, title }: { src: string; title: string }) {
   }, [anchorsKey, postToFrame]);
 
   return (
-    <iframe
-      // A new element per version keeps iframe navigations out of history.
-      key={src}
-      ref={frameRef}
-      sandbox="allow-scripts allow-forms allow-popups"
-      src={src}
-      title={title}
-      onLoad={() => postToFrame({ type: "supasites:highlight", anchors })}
-      className="h-full min-h-0 w-full flex-1 border-0 bg-white"
-    />
+    <>
+      <LiveReload slug={slug} onUpdate={onUpdate} />
+      <iframe
+        // A new element per version keeps iframe navigations out of history.
+        key={`${src}:${reload}`}
+        ref={frameRef}
+        sandbox="allow-scripts allow-forms allow-popups"
+        src={src}
+        title={title}
+        onLoad={() => postToFrame({ type: "supasites:highlight", anchors })}
+        className="min-h-0 min-w-0 w-full flex-1 border-0 bg-white md:h-full"
+      />
+    </>
   );
 }

@@ -12,6 +12,7 @@ export function CommentsToggle() {
 
   return (
     <Button
+      id="comments-toggle"
       variant={panelOpen ? "secondary" : "outline"}
       size="sm"
       onClick={togglePanel}

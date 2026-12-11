@@ -143,13 +143,13 @@ async function Viewer({
       latestVersion={page.version}
       selectedVersion={selectedVersion}
     >
-      <div className="flex h-[calc(100svh-3.5rem)] flex-col overflow-hidden">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-2 sm:px-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="viewer-viewport flex h-[calc(100svh-3.5rem)] min-w-0 flex-col overflow-hidden">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-2 sm:h-12 sm:flex-nowrap sm:px-3 sm:py-0">
+          <div className="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-auto">
             <TooltipProvider delayDuration={300}>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <h1 className="min-w-0 truncate text-sm font-semibold">
+                  <h1 className="min-w-0 truncate text-sm font-semibold" tabIndex={0}>
                     {page.title}
                   </h1>
                 </TooltipTrigger>
@@ -167,7 +167,7 @@ async function Viewer({
               </Badge>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-1">
             <div className="hidden items-center sm:flex">
               <PresenceAvatars slug={page.slug} currentUser={currentUser} />
             </div>

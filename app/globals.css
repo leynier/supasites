@@ -26,7 +26,7 @@
     --destructive-foreground: 0 0% 98%;
     --border: 0 0% 90%;
     --input: 0 0% 87%;
-    --ring: 153 60% 53%;
+    --ring: 153 60% 30%;
     --chart-1: 153 60% 53%;
     --chart-2: 153 60% 36%;
     --chart-3: 197 37% 24%;
@@ -71,5 +71,15 @@
   }
   ::selection {
     @apply bg-primary/30;
+  }
+  :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 3px;
+  }
+}
+
+@supports (height: 100dvh) {
+  .viewer-viewport {
+    height: calc(100dvh - 3.5rem);
   }
 }
