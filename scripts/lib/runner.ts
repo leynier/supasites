@@ -22,6 +22,14 @@ export type Step<C extends BaseContext> = {
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message + (error.cause ? ` (cause: ${errorMessage(error.cause)})` : "") : String(error);
 
+/** Thrown by a step that cannot run here (e.g. a missing optional token); printed as SKIP, not a failure. */
+export class SkipStep extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "SkipStep";
+  }
+}
+
 export function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -40,6 +48,7 @@ export async function runSteps<C extends BaseContext>(
 
   console.log(`# ${title}`);
   let passed = 0;
+  let skipped = 0;
   let failed: string | null = null;
   const started = Date.now();
 
@@ -50,6 +59,11 @@ export async function runSteps<C extends BaseContext>(
         passed++;
         console.log(`PASS ${step.name}${detail ? ` — ${detail}` : ""}`);
       } catch (error) {
+        if (error instanceof SkipStep) {
+          skipped++;
+          console.log(`SKIP ${step.name}: ${error.message}`);
+          continue;
+        }
         failed = step.name;
         console.log(`FAIL ${step.name}: ${errorMessage(error)}`);
         break;
@@ -68,7 +82,7 @@ export async function runSteps<C extends BaseContext>(
     }
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     const status = failed ? `FAILED at "${failed}"` : cleanupFailures ? "PASSED (cleanup failed)" : "PASSED";
-    console.log(`# ${title}: ${status} — ${passed}/${steps.length} steps, ${cleanupFailures} cleanup failures, ${seconds}s`);
+    console.log(`# ${title}: ${status} — ${passed}/${steps.length} steps${skipped ? ` (${skipped} skipped)` : ""}, ${cleanupFailures} cleanup failures, ${seconds}s`);
     process.exit(failed || cleanupFailures ? 1 : 0);
   }
 }

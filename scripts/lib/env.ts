@@ -38,10 +38,20 @@ export type ScriptEnv = {
   password: string;
 };
 
-/** Reads the base URL from argv[2] (default http://localhost:3000) and the Supabase/test-user env. */
+/** Value of a `--name=value` command-line flag, if given. */
+export function argFlag(name: string): string | undefined {
+  const prefix = `--${name}=`;
+  return process.argv.slice(2).find((arg) => arg.startsWith(prefix))?.slice(prefix.length) || undefined;
+}
+
+/**
+ * Reads the base URL from the first positional argument (default http://localhost:3000; `--flags`
+ * are skipped) and the Supabase/test-user env.
+ */
 export function scriptEnv(): ScriptEnv {
   loadEnv();
-  const base = (process.argv[2] || "http://localhost:3000").replace(/\/+$/, "");
+  const positional = process.argv.slice(2).find((arg) => !arg.startsWith("--"));
+  const base = (positional || "http://localhost:3000").replace(/\/+$/, "");
   return {
     base,
     supabaseUrl: requireEnv("NEXT_PUBLIC_SUPABASE_URL").replace(/\/+$/, ""),

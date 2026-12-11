@@ -3,13 +3,16 @@
  *
  *   bun scripts/e2e-mcp.ts [base-url]      (default http://localhost:3000)
  *
+ *   bun scripts/e2e-mcp.ts [base-url] --access-token=<supabase PAT>   (also checks the pg_cron job)
+ *
  * Needs NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, E2E_EMAIL and E2E_PASSWORD
- * (from .env.local). Reuses the OAuth client cached in /tmp/supasites-e2e-client.json. Always
+ * (from .env.local). The wave 4 cron check also needs a Supabase personal access token
+ * (SUPABASE_ACCESS_TOKEN or --access-token=) for the Management API; without it that step is a SKIP. Reuses the OAuth client cached in /tmp/supasites-e2e-client.json. Always
  * deletes the pages it creates, revokes its grant and signs out. Add steps for later waves to
  * `steps` below; register cleanups with `ctx.defer()` as soon as something is created.
  */
-import { scriptEnv, type ScriptEnv } from "./lib/env";
-import { McpHttp, WAVE1_TOOLS, WAVE2_TOOLS, WAVE3_TOOLS, WIDGET_URI, widgetUri, type ToolCallResult, type ToolInfo } from "./lib/mcp-rpc";
+import { argFlag, scriptEnv, type ScriptEnv } from "./lib/env";
+import { McpHttp, WAVE1_TOOLS, WAVE2_TOOLS, WAVE3_TOOLS, WAVE4_TOOLS, WIDGET_URI, widgetUri, type ToolCallResult, type ToolInfo } from "./lib/mcp-rpc";
 import {
   SCOPES,
   REDIRECT_URI,
@@ -31,7 +34,7 @@ import {
   type ClientInfo,
   type TestUser,
 } from "./lib/oauth";
-import { check, runSteps, type BaseContext, type Step } from "./lib/runner";
+import { SkipStep, check, runSteps, type BaseContext, type Step } from "./lib/runner";
 
 type Ctx = BaseContext &
   ScriptEnv & {
@@ -57,6 +60,10 @@ type Ctx = BaseContext &
     v2Word?: string;
     commentId?: string;
     commentCountBefore?: number;
+    // Wave 4
+    accessTokenPat?: string;
+    bread?: { slug: string; publishedAt: number };
+    kube?: { slug: string };
   };
 
 /** Text of the first test page (wave 1) and the passage the feedback comment anchors to. */
@@ -69,9 +76,9 @@ const need = <T>(value: T | undefined, what: string): T => {
 };
 
 /** Creates a page through MCP and registers its deletion immediately. */
-async function publishTestPage(ctx: Ctx, title: string, content: string) {
+async function publishTestPage(ctx: Ctx, title: string, content: string, extra: Record<string, unknown> = {}) {
   const mcp = need(ctx.mcp, "MCP session");
-  const result = await mcp.callTool("publish_page", { title, content, format: "markdown", visibility: "unlisted" });
+  const result = await mcp.callTool("publish_page", { title, content, format: "markdown", visibility: "unlisted", ...extra });
   const page = result.structuredContent?.page as { slug?: string; url?: string } | undefined;
   const slug = page?.slug;
   check(typeof slug === "string" && slug, `publish_page structuredContent.page.slug missing: ${JSON.stringify(result.structuredContent)}`);
@@ -82,6 +89,44 @@ async function publishTestPage(ctx: Ctx, title: string, content: string) {
   check(typeof page?.url === "string" && page.url.endsWith(`/p/${slug}`), `publish_page page.url should end with /p/${slug}, got ${page?.url}`);
   return { slug, url: page.url as string, result };
 }
+
+/** Wave 4 test pages: two clearly different topics, worded so the semantic queries share none of their words. */
+const BREAD_PAGE = {
+  title: "Sourdough at home",
+  content:
+    "# Sourdough at home\n\nFeed the starter the night before. Mix 500 g of flour, 350 g of water and 10 g of salt with 100 g of active starter. Fold the dough every half hour for two hours, shape a round boule, proof it overnight in the fridge, then cook it in a preheated cast-iron pot at 250 °C until the crust is deep brown.",
+};
+const KUBE_PAGE = {
+  title: "Kubernetes pod autoscaling",
+  content:
+    "# Kubernetes pod autoscaling\n\nThe HorizontalPodAutoscaler changes the replica count of a Deployment from metrics such as CPU utilization. Set resource requests on every container, install metrics-server, then declare minReplicas, maxReplicas and a target averageUtilization. The cluster autoscaler adds nodes when pending pods cannot be scheduled.",
+};
+/** Paraphrases with none of the page words. */
+const BREAD_QUERY = "baking a loaf with wild yeast";
+const KUBE_QUERY = "automatically adding more container replicas when traffic grows";
+
+/** Reruns `fn` until it stops throwing or `timeoutMs` passes; rethrows the last error. */
+async function retry<T>(fn: () => Promise<T>, timeoutMs = 10_000, intervalMs = 1_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (Date.now() + intervalMs > deadline) throw error;
+      await sleep(intervalMs);
+    }
+  }
+}
+
+/** Slugs of a search_pages result, best match first. */
+async function searchSlugs(ctx: Ctx, args: Record<string, unknown>): Promise<string[]> {
+  const result = await need(ctx.mcp, "MCP session").callTool("search_pages", args);
+  const pages = firstArray(result.structuredContent, "pages", "results") ?? [];
+  return pages.map((p) => String(p.slug));
+}
+
+/** The project ref from https://<ref>.supabase.co. */
+const projectRef = (supabaseUrl: string): string => new URL(supabaseUrl).hostname.split(".")[0];
 
 const shape = (value: unknown): string => JSON.stringify(value ?? null).slice(0, 600);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -629,7 +674,152 @@ const steps: Step<Ctx>[] = [
       return `${user.userName ?? "?"}, ${sc.pageCount} pages`;
     },
   },
+
+  // ---------------------------------------------------------------------------
+  // Wave 4: embeddings, semantic search, related pages and expiry
+  // ---------------------------------------------------------------------------
+  {
+    name: "tools/list has the wave 4 tools and arguments",
+    async run(ctx) {
+      const { tools } = await need(ctx.mcp, "MCP session").request<{ tools: ToolInfo[] }>("tools/list");
+      ctx.tools = tools;
+      const names = tools.map((t) => t.name);
+      const missing = WAVE4_TOOLS.filter((name) => !names.includes(name));
+      check(missing.length === 0, `missing tools: ${missing.join(", ")} (got ${names.join(", ")})`);
+      const props = (name: string) => Object.keys(((tools.find((t) => t.name === name)?.inputSchema as Obj | undefined)?.properties as Obj | undefined) ?? {});
+      check(props("search_pages").includes("mode"), `search_pages has no mode argument: ${props("search_pages").join(", ")}`);
+      check(props("publish_page").includes("expires_in_days"), `publish_page has no expires_in_days argument: ${props("publish_page").join(", ")}`);
+      check(props("related_pages").includes("slug"), `related_pages has no slug argument: ${props("related_pages").join(", ")}`);
+      return `${WAVE4_TOOLS.join(", ")}; search_pages.mode, publish_page.expires_in_days`;
+    },
+  },
+  {
+    name: "publish two pages on different topics, one expiring in 1 day",
+    async run(ctx) {
+      const stamp = Date.now();
+      const publishedAt = Date.now();
+      const bread = await publishTestPage(ctx, `${BREAD_PAGE.title} ${stamp}`, BREAD_PAGE.content, { expires_in_days: 1 });
+      ctx.bread = { slug: bread.slug, publishedAt };
+      const kube = await publishTestPage(ctx, `${KUBE_PAGE.title} ${stamp}`, KUBE_PAGE.content);
+      ctx.kube = { slug: kube.slug };
+      const expiresAt = (bread.result.structuredContent?.page as Obj | undefined)?.expiresAt;
+      check(typeof expiresAt === "string", `publish_page with expires_in_days should return page.expiresAt: ${shape(bread.result.structuredContent)}`);
+      // Rejected either as a tool error (isError) or as a JSON-RPC invalid-params error.
+      let invalid: ToolCallResult | undefined;
+      try {
+        invalid = await need(ctx.mcp, "MCP session").request<ToolCallResult>("tools/call", {
+          name: "publish_page",
+          arguments: { title: "e2e invalid expiry", content: "x", format: "markdown", expires_in_days: 0 },
+        });
+      } catch (error) {
+        check(/JSON-RPC error/.test(String(error)), `publish_page with expires_in_days: 0 failed oddly: ${error}`);
+      }
+      if (invalid && !invalid.isError) {
+        // Registered for deletion anyway so a wrongly accepted page does not linger.
+        const slug = (invalid.structuredContent?.page as Obj | undefined)?.slug;
+        if (typeof slug === "string") ctx.defer(`delete_page ${slug}`, () => need(ctx.mcp, "MCP session").callTool("delete_page", { slug, confirm: slug }));
+      }
+      check(!invalid || invalid.isError, "publish_page with expires_in_days: 0 should be rejected");
+      return `bread ${bread.slug} (expires ${expiresAt}), kubernetes ${kube.slug}; expires_in_days 0 rejected`;
+    },
+  },
+  {
+    name: "get_page shows expiresAt about 1 day ahead",
+    async run(ctx) {
+      const mcp = need(ctx.mcp, "MCP session");
+      const bread = need(ctx.bread, "bread page");
+      const result = await mcp.callTool("get_page", { slug: bread.slug });
+      const page = result.structuredContent?.page as Obj | undefined;
+      const expiresAt = page?.expiresAt;
+      check(typeof expiresAt === "string", `get_page page.expiresAt missing: ${shape(page)}`);
+      const expected = bread.publishedAt + 86_400_000;
+      const drift = Date.parse(expiresAt) - expected;
+      check(Math.abs(drift) <= 5 * 60_000, `expiresAt ${expiresAt} is ${Math.round(drift / 1000)} s from now + 1 day (allowed ±5 min)`);
+
+      const kube = await mcp.callTool("get_page", { slug: need(ctx.kube, "kubernetes page").slug });
+      const kubeExpires = (kube.structuredContent?.page as Obj | undefined)?.expiresAt;
+      check(kubeExpires === null || kubeExpires === undefined, `page without expires_in_days should never expire, got expiresAt ${kubeExpires}`);
+      return `${expiresAt} (drift ${Math.round(drift / 1000)} s); the other page never expires`;
+    },
+  },
+  {
+    name: "semantic search ranks the matching page first",
+    async run(ctx) {
+      const bread = need(ctx.bread, "bread page").slug;
+      const kube = need(ctx.kube, "kubernetes page").slug;
+      const [breadHits, kubeHits] = await retry(async () => {
+        const b = await searchSlugs(ctx, { query: BREAD_QUERY, mode: "semantic" });
+        check(b[0] === bread, `search_pages "${BREAD_QUERY}" (semantic) should rank ${bread} first, got [${b.join(", ")}]`);
+        const k = await searchSlugs(ctx, { query: KUBE_QUERY, mode: "semantic" });
+        check(k[0] === kube, `search_pages "${KUBE_QUERY}" (semantic) should rank ${kube} first, got [${k.join(", ")}]`);
+        return [b, k];
+      });
+      const breadKubeRank = breadHits.indexOf(kube);
+      check(breadKubeRank === -1 || breadKubeRank > 0, "the kubernetes page outranked the bread page");
+      return `"${BREAD_QUERY}" → ${breadHits[0]}, "${KUBE_QUERY}" → ${kubeHits[0]}`;
+    },
+  },
+  {
+    name: "text mode misses the paraphrase, hybrid (default) finds it",
+    async run(ctx) {
+      const bread = need(ctx.bread, "bread page").slug;
+      const text = await searchSlugs(ctx, { query: BREAD_QUERY, mode: "text" });
+      check(!text.includes(bread), `text search for "${BREAD_QUERY}" should not match ${bread} (no shared words), got [${text.join(", ")}]`);
+      const hybrid = await retry(async () => {
+        const slugs = await searchSlugs(ctx, { query: BREAD_QUERY });
+        check(slugs.includes(bread), `hybrid search for "${BREAD_QUERY}" lacks ${bread}: [${slugs.join(", ")}]`);
+        return slugs;
+      });
+      return `text ${text.length} hits without it, hybrid rank ${hybrid.indexOf(bread) + 1}`;
+    },
+  },
+  {
+    name: "related_pages links the two pages",
+    async run(ctx) {
+      const mcp = need(ctx.mcp, "MCP session");
+      const bread = need(ctx.bread, "bread page").slug;
+      const kube = need(ctx.kube, "kubernetes page").slug;
+      const lookup = async (slug: string, other: string) => {
+        const result = await mcp.callTool("related_pages", { slug, limit: 20 });
+        const sc = result.structuredContent ?? {};
+        check(sc.slug === slug, `related_pages structuredContent.slug is ${sc.slug}, expected ${slug}`);
+        const related = Array.isArray(sc.related) ? (sc.related as Obj[]) : undefined;
+        check(related, `related_pages structuredContent.related is not an array: ${shape(sc)}`);
+        check(!related.some((r) => r.slug === slug), `related_pages ${slug} lists the page itself`);
+        const hit = related.find((r) => r.slug === other);
+        check(hit, `related_pages ${slug} lacks ${other}: ${shape(related)}`);
+        check(typeof hit.similarity === "number" && Number.isFinite(hit.similarity), `similarity is not a number: ${shape(hit)}`);
+        check(typeof hit.url === "string" && hit.url.endsWith(`/p/${other}`), `related url should end with /p/${other}: ${hit.url}`);
+        check(typeof hit.id === "string" && typeof hit.title === "string", `related item lacks id or title: ${shape(hit)}`);
+        return hit.similarity as number;
+      };
+      const [a, b] = await retry(async () => [await lookup(bread, kube), await lookup(kube, bread)]);
+      return `bread → kubernetes ${a.toFixed(3)}, kubernetes → bread ${b.toFixed(3)}`;
+    },
+  },
+  {
+    name: "pg_cron job supasites-expire exists",
+    async run(ctx) {
+      const token = ctx.accessTokenPat;
+      if (!token) throw new SkipStep("set SUPABASE_ACCESS_TOKEN or pass --access-token=<personal access token> to query cron.job");
+      const ref = projectRef(ctx.supabaseUrl);
+      const { status, body } = await getJson<Array<{ jobname?: string; schedule?: string; active?: boolean }> | { message?: string }>(
+        `https://api.supabase.com/v1/projects/${ref}/database/query`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ query: "select jobname, schedule, active from cron.job where jobname = 'supasites-expire'" }),
+        },
+      );
+      check(status === 200 || status === 201, `Management API database/query → ${status}: ${shape(body)}`);
+      check(Array.isArray(body) && body.length === 1, `cron.job has no supasites-expire job: ${shape(body)}`);
+      const job = body[0];
+      check(job.active !== false, "supasites-expire is not active");
+      check(job.schedule === "*/5 * * * *", `supasites-expire schedule is ${job.schedule}, expected */5 * * * *`);
+      return `${job.jobname} "${job.schedule}" active`;
+    },
+  },
 ];
 
 const env = scriptEnv();
-await runSteps<Ctx>(`SupaSites e2e (${env.base})`, { ...env, mcpUrl: `${env.base}/mcp`, createdSlugs: [] }, steps);
+await runSteps<Ctx>(`SupaSites e2e (${env.base})`, { ...env, mcpUrl: `${env.base}/mcp`, createdSlugs: [], accessTokenPat: argFlag("access-token") ?? process.env.SUPABASE_ACCESS_TOKEN }, steps);
