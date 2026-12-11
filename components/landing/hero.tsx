@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { LayoutDashboard, Plug } from "lucide-react";
+import { Compass, LayoutDashboard, Plug } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
@@ -28,6 +28,12 @@ export function Hero() {
           <Link href="/dashboard">
             <LayoutDashboard />
             Dashboard
+          </Link>
+        </Button>
+        <Button asChild size="lg" variant="ghost">
+          <Link href="/explore">
+            <Compass />
+            Explore pages
           </Link>
         </Button>
       </div>
