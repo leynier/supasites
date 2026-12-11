@@ -30,6 +30,7 @@ export { PagesError, siteOrigin } from "./shared";
 export { contentToText, escapeHtml, htmlToText, renderMarkdownDocument } from "./render";
 export { getPageContent, publishPage } from "./publish";
 export { listVersions, rollbackPage } from "./versions";
+export { embedPage, embeddingText } from "./embed";
 
 export const COMMENT_COLUMNS =
   "id, page_id, author_id, author_name, author_avatar, body, resolved, created_at, parent_id, anchor, source, version";

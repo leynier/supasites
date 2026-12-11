@@ -1,3 +1,5 @@
+import { embedPage, embeddingText } from "./embed";
+import { expiresAtFrom } from "./expiry";
 import { broadcastPageUpdated, type PageUpdateReason } from "./live";
 import { contentToText, renderMarkdownDocument } from "./render";
 import {
@@ -77,13 +79,14 @@ async function insertVersionRow(
 
 /**
  * Publishes `content` as version `page.version + 1` of one of the caller's pages: uploads the object, moves
- * the page to the new version (optimistic check on `page.version`), then records the version row.
+ * the page to the new version (optimistic check on `page.version`), records the version row and refreshes
+ * the page embedding. `expiresAt` replaces the expiry when given (undefined keeps it).
  * Shared by publishPage (republish) and rollbackPage.
  */
 export async function publishNewVersion(
   supabase: Supabase,
   page: PageFields,
-  input: { title: string; content: string; visibility?: PageVisibility },
+  input: { title: string; content: string; visibility?: PageVisibility; expiresAt?: string | null },
   origin: string,
   reason: PageUpdateReason = "publish",
 ): Promise<PublishResult> {
@@ -92,6 +95,7 @@ export async function publishNewVersion(
   assertContentSize(bytes);
   const next = page.version + 1;
   const path = objectPath(page.owner_id, page.id, next, format);
+  const contentText = contentToText(input.content, format);
 
   await uploadVersion(supabase, path, bytes, format, true);
   const { data, error } = await supabase
@@ -100,8 +104,9 @@ export async function publishNewVersion(
       version: next,
       title: input.title,
       size_bytes: bytes.byteLength,
-      content_text: contentToText(input.content, format),
+      content_text: contentText,
       ...(input.visibility ? { visibility: input.visibility } : {}),
+      ...(input.expiresAt !== undefined ? { expires_at: input.expiresAt } : {}),
     })
     .eq("id", page.id)
     .eq("version", page.version)
@@ -116,6 +121,8 @@ export async function publishNewVersion(
 
   const commentCount = await countOpenComments(supabase, data.id);
   await broadcastPageUpdated(supabase, data.slug, data.version, reason);
+  // Awaited so semantic search finds the new content when the caller returns; never throws.
+  await embedPage(supabase, data.id, embeddingText(data.title, contentText));
   return { ...toSummary(data, commentCount, origin), created: false };
 }
 
@@ -132,6 +139,8 @@ export async function publishPage(supabase: Supabase, input: PublishInput, opts?
   const bytes = utf8Bytes(input.content);
   assertContentSize(bytes);
   if (input.visibility !== undefined) assertVisibility(input.visibility);
+  const expiresInDays = input.expiresInDays ?? undefined;
+  const expiresAt = expiresAtFrom(expiresInDays);
 
   const uid = await requireUserId(supabase);
   const origin = originOf(opts);
@@ -141,7 +150,17 @@ export async function publishPage(supabase: Supabase, input: PublishInput, opts?
     if (page.format !== format) {
       throw new PagesError("invalid", `This page is ${page.format}; republish it with format "${page.format}".`);
     }
-    return publishNewVersion(supabase, page, { title, content: input.content, visibility: input.visibility }, origin);
+    return publishNewVersion(
+      supabase,
+      page,
+      {
+        title,
+        content: input.content,
+        visibility: input.visibility,
+        ...(expiresInDays !== undefined ? { expiresAt } : {}),
+      },
+      origin,
+    );
   }
 
   const contentText = contentToText(input.content, format);
@@ -156,6 +175,7 @@ export async function publishPage(supabase: Supabase, input: PublishInput, opts?
         size_bytes: bytes.byteLength,
         content_text: contentText,
         version: 1,
+        expires_at: expiresAt,
       })
       .select(PAGE_COLUMNS)
       .single();
@@ -179,6 +199,7 @@ export async function publishPage(supabase: Supabase, input: PublishInput, opts?
       throw publishError;
     }
     await broadcastPageUpdated(supabase, data.slug, data.version, "publish");
+    await embedPage(supabase, data.id, embeddingText(data.title, contentText));
     return { ...toSummary(data, 0, origin), created: true };
   }
   throw new PagesError("conflict", "Could not allocate a page link; try again.");

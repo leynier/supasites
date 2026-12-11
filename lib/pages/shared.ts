@@ -166,7 +166,7 @@ export const utf8Bytes = (text: string) => new TextEncoder().encode(text);
 // ---------------------------------------------------------------------------
 
 export const PAGE_COLUMNS =
-  "id, owner_id, slug, title, format, visibility, version, size_bytes, view_count, created_at, updated_at";
+  "id, owner_id, slug, title, format, visibility, version, size_bytes, view_count, created_at, updated_at, expires_at";
 /**
  * Page columns plus the number of open top-level comments; filter the embed with
  * `.eq("comments.resolved", false).is("comments.parent_id", null)`.
@@ -176,7 +176,7 @@ export const PAGE_WITH_COUNT = `${PAGE_COLUMNS}, comments(count)`;
 export type PageFields = Pick<
   PageRow,
   | "id" | "owner_id" | "slug" | "title" | "format" | "visibility" | "version" | "size_bytes" | "view_count"
-  | "created_at" | "updated_at"
+  | "created_at" | "updated_at" | "expires_at"
 >;
 
 export const originOf = (opts?: OriginOption) => siteOrigin(opts?.origin);
@@ -193,6 +193,7 @@ export function toSummary(row: PageFields, commentCount: number, origin: string)
     commentCount,
     viewCount: row.view_count ?? 0,
     updatedAt: row.updated_at,
+    expiresAt: row.expires_at ?? null,
   };
 }
 
