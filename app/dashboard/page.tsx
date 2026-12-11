@@ -22,7 +22,7 @@ import {
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
-  title: "Your pages · SupaSites",
+  title: "Your pages",
   description:
     "Manage the pages your agents published and the apps you connected.",
 };
