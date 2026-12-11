@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Widget preview</title>
+<style>
+:root { color-scheme: light; --bg: #f4f4f5; --panel: #ffffff; --text: #18181b; --text2: #52525b; --border: #e4e4e7; --accent: #3ecf8e; }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0f0f10; --panel: #18181b; --text: #f4f4f5; --text2: #a1a1aa; --border: #2e2e33; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+header strong { margin-right: 8px; }
+header .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+button, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; height: 28px; padding: 0 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+label { display: inline-flex; align-items: center; gap: 4px; color: var(--text2); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 38%); gap: 16px; padding: 16px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+.stage { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.chat { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+.chat .bubble { color: var(--text2); margin: 0 0 8px; }
+#frame-wrap { width: 100%; max-width: 760px; transition: max-width .2s ease; }
+#frame-wrap.narrow { max-width: 380px; }
+iframe#widget { display: block; width: 100%; height: 160px; border: 1px solid var(--border); border-radius: 12px; background: transparent; }
+.status { color: var(--text2); font-size: 12px; }
+#log { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; height: calc(100vh - 90px); overflow: auto; padding: 8px; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+#log .row { padding: 4px 6px; border-bottom: 1px solid var(--border); white-space: pre-wrap; word-break: break-word; }
+#log .in { color: #2563eb; }
+#log .out { color: #15803d; }
+#log .note { color: var(--text2); }
+:root[data-theme="dark"] #log .in { color: #60a5fa; }
+:root[data-theme="dark"] #log .out { color: #4ade80; }
+#log .row details summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <strong>SupaSites widget preview</strong>
+  <button id="btn-page" type="button">Page result</button>
+  <button id="btn-private" type="button">Private page</button>
+  <button id="btn-list" type="button">List result</button>
+  <button id="btn-search" type="button">Search result</button>
+  <button id="btn-empty" type="button">Empty list</button>
+  <button id="btn-error" type="button">Error result</button>
+  <span class="sep"></span>
+  <button id="btn-theme" type="button">Theme: light</button>
+  <label><input id="opt-styles" type="checkbox" checked> Host CSS variables</label>
+  <label><input id="opt-narrow" type="checkbox"> Narrow</label>
+  <label><input id="opt-fail" type="checkbox"> Fail tool calls</label>
+  <button id="btn-reload" type="button">Reload widget</button>
+  <span class="sep"></span>
+  <span id="source" class="status"></span>
+</header>
+<main>
+  <section class="stage">
+    <div class="chat">
+      <p class="bubble" id="bubble">Tool result</p>
+      <div id="frame-wrap"><iframe id="widget" title="SupaSites widget" sandbox="allow-scripts allow-popups"></iframe></div>
+    </div>
+    <div class="status" id="status">Waiting for ui/initialize…</div>
+  </section>
+  <aside id="log" aria-label="Protocol log"></aside>
+</main>
+<script>
+window.PREVIEW = null; // PREVIEW_DATA
+</script>
+<script>
+(function () {
+  "use strict";
+  var data = window.PREVIEW || { html: null, origin: "https://supasites.invalid", source: "none" };
+  var ORIGIN = data.origin;
+  var frame = document.getElementById("widget");
+  var logBox = document.getElementById("log");
+  var statusBox = document.getElementById("status");
+  document.getElementById("source").textContent = "Source: " + data.source + " · origin " + ORIGIN;
+
+  // ------------------------------------------------------------ sample data
+  var now = Date.now();
+  var ago = function (min) { return new Date(now - min * 60000).toISOString(); };
+  var pageUrl = function (slug) { return ORIGIN + "/p/" + slug; };
+  var samplePages = [
+    { id: "p1", slug: "demo1234", title: "Launch plan: SupaSites at Builder Day", format: "html", visibility: "unlisted", version: 3, commentCount: 3, viewCount: 42, updatedAt: ago(12) },
+    { id: "p2", slug: "notes567", title: "Realtime presence notes", format: "markdown", visibility: "public", version: 1, commentCount: 0, viewCount: 7, updatedAt: ago(60 * 5) },
+    { id: "p3", slug: "secret89", title: "Private roadmap with a fairly long title that should wrap onto two lines in a tile", format: "markdown", visibility: "private", version: 5, commentCount: 1, viewCount: 0, updatedAt: ago(60 * 24 * 3) },
+    { id: "p4", slug: "oauth001", title: "OAuth 2.1 consent flow", format: "html", visibility: "public", version: 2, commentCount: 2, viewCount: 128, updatedAt: ago(60 * 24 * 40) },
+  ].map(function (p) { p.url = pageUrl(p.slug); return p; });
+  var sampleText = {
+    p1: "Agenda for the launch: publish, comment, resolve. Realtime keeps the viewer in sync.",
+    p2: "Presence shows who is reading the page right now through Supabase Realtime.",
+    p3: "Roadmap: semantic search with pgvector, expiring pages with pg_cron.",
+    p4: "The MCP server verifies Supabase OAuth access tokens with jose against the JWKS.",
+  };
+  var openComments;
+  function resetComments() {
+    openComments = [
+      { id: "c1", body: "Can we move the demo before the Q&A? The realtime part is the strongest moment.", authorName: "octocat", anchor: { exact: "Agenda for the launch", prefix: "", suffix: ": publish" }, source: "web", createdAt: ago(3) },
+      { id: "c2", body: "Typo in the second paragraph.", authorName: "a-very-long-github-username-that-goes-on-and-on-without-spaces", anchor: null, source: "web", createdAt: ago(45) },
+      { id: "c3", body: "This quote is long on purpose so the ellipsis shows up. ".repeat(4), authorName: "leynier", anchor: { exact: "Realtime keeps the viewer in sync with every publish, rollback and reply, and this anchor is long enough to need clipping in the card", prefix: "", suffix: "" }, source: "web", createdAt: ago(60 * 26) },
+    ];
+    samplePages[0].commentCount = openComments.length;
+  }
+  resetComments();
+  var clone = function (x) { return JSON.parse(JSON.stringify(x)); };
+
+  // ------------------------------------------------------------ log
+  function log(kind, label, payload) {
+    var row = document.createElement("div");
+    row.className = "row " + kind;
+    var time = new Date().toLocaleTimeString();
+    if (payload === undefined) {
+      row.textContent = time + "  " + label;
+    } else {
+      var d = document.createElement("details");
+      var s = document.createElement("summary");
+      s.textContent = time + "  " + label;
+      var pre = document.createElement("div");
+      pre.textContent = JSON.stringify(payload, null, 2);
+      d.appendChild(s);
+      d.appendChild(pre);
+      row.appendChild(d);
+    }
+    logBox.appendChild(row);
+    logBox.scrollTop = logBox.scrollHeight;
+  }
+  window.previewLog = [];
+
+  // ------------------------------------------------------------ host context
+  var theme = "light";
+  var hostVars = {
+    light: {
+      "--color-background-primary": "#ffffff", "--color-background-secondary": "#f5f4ef", "--color-background-tertiary": "#ecebe4",
+      "--color-text-primary": "#1f1e1d", "--color-text-secondary": "#5e5d59", "--color-text-tertiary": "#8a8985",
+      "--color-border-primary": "#e3e1d9", "--color-background-inverse": "#1f1e1d", "--color-text-inverse": "#faf9f5",
+      "--color-ring-primary": "#2c84db", "--font-sans": "ui-sans-serif, system-ui, sans-serif", "--border-radius-md": "8px", "--border-radius-lg": "12px",
+    },
+    dark: {
+      "--color-background-primary": "#262624", "--color-background-secondary": "#30302e", "--color-background-tertiary": "#3a3a37",
+      "--color-text-primary": "#faf9f5", "--color-text-secondary": "#c2c0b6", "--color-text-tertiary": "#9a9893",
+      "--color-border-primary": "#3e3e3a", "--color-background-inverse": "#faf9f5", "--color-text-inverse": "#1f1e1d",
+      "--color-ring-primary": "#5a9fe6", "--font-sans": "ui-sans-serif, system-ui, sans-serif", "--border-radius-md": "8px", "--border-radius-lg": "12px",
+    },
+  };
+  function hostContext() {
+    var ctx = { theme: theme, displayMode: "inline", availableDisplayModes: ["inline"], locale: "en-US", timeZone: "UTC", platform: "web", containerDimensions: { maxHeight: 900, width: frame.clientWidth || 700 } };
+    // Without host variables the widget must fall back to its own palette for the theme.
+    ctx.styles = document.getElementById("opt-styles").checked ? { variables: hostVars[theme] } : { variables: {} };
+    return ctx;
+  }
+
+  // ------------------------------------------------------------ transport
+  var initialized = false;
+  var pendingResult = null;
+  function send(msg) {
+    if (!frame.contentWindow) return;
+    log("out", "→ " + (msg.method || ("response #" + msg.id)), msg);
+    window.previewLog.push({ dir: "out", msg: msg });
+    frame.contentWindow.postMessage(msg, "*");
+  }
+  function respond(id, result) { send({ jsonrpc: "2.0", id: id, result: result }); }
+  function respondError(id, code, message) { send({ jsonrpc: "2.0", id: id, error: { code: code, message: message } }); }
+  function notify(method, params) { send({ jsonrpc: "2.0", method: method, params: params }); }
+
+  function sendResult(label, result) {
+    document.getElementById("bubble").textContent = "Tool result: " + label;
+    if (!initialized) { pendingResult = { label: label, result: result }; return; }
+    notify("ui/notifications/tool-input", { arguments: {} });
+    notify("ui/notifications/tool-result", result);
+  }
+
+  function text(t) { return [{ type: "text", text: t }]; }
+  function pageResult() {
+    var page = clone(samplePages[0]);
+    return { content: text("Published \"" + page.title + "\" at " + page.url), structuredContent: { page: page, openComments: clone(openComments) } };
+  }
+  function privateResult() {
+    var page = clone(samplePages[2]);
+    return { content: text("Private page " + page.url), structuredContent: { page: page, openComments: [] } };
+  }
+  function listResult() {
+    return { content: text(samplePages.length + " pages"), structuredContent: { pages: clone(samplePages) } };
+  }
+  function mark(source, q) {
+    var i = source.toLowerCase().indexOf(q.toLowerCase());
+    if (i < 0) return source.slice(0, 90);
+    var start = Math.max(0, i - 30);
+    while (start > 0 && start < i && source.charAt(start - 1) !== " ") start++;
+    return (start > 0 ? "…" : "") + source.slice(start, i) + "«" + source.slice(i, i + q.length) + "»" + source.slice(i + q.length, i + q.length + 50);
+  }
+  function searchResult(q) {
+    var query = String(q || "").trim();
+    var pages = samplePages.filter(function (p) {
+      var hay = (p.title + " " + sampleText[p.id]).toLowerCase();
+      return query.toLowerCase().split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
+    }).map(function (p) {
+      var c = clone(p);
+      c.snippet = mark(sampleText[p.id], query.split(/\s+/)[0]);
+      return c;
+    });
+    return { content: text(pages.length + " pages match \"" + query + "\""), structuredContent: { query: query, pages: pages } };
+  }
+
+  function handleToolCall(params) {
+    var name = params && params.name;
+    var args = (params && params.arguments) || {};
+    if (document.getElementById("opt-fail").checked) {
+      return { isError: true, content: text("Simulated failure for " + name + ".") };
+    }
+    if (name === "resolve_comment") {
+      var idx = openComments.findIndex(function (c) { return c.id === args.comment_id; });
+      if (idx < 0) return { isError: true, content: text("Comment not found or already resolved.") };
+      var c = openComments.splice(idx, 1)[0];
+      samplePages[0].commentCount = Math.max(0, samplePages[0].commentCount - 1);
+      samplePages[0].updatedAt = new Date().toISOString();
+      c.resolved = true;
+      return { content: text("Resolved comment " + c.id + "."), structuredContent: { comment: c, page: clone(samplePages[0]) } };
+    }
+    if (name === "search_pages") return searchResult(args.query);
+    return { isError: true, content: text("Unknown tool " + name) };
+  }
+
+  window.addEventListener("message", function (e) {
+    if (e.source !== frame.contentWindow) return;
+    var msg = e.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    window.previewLog.push({ dir: "in", msg: msg });
+    log("in", "← " + (msg.method || ("response #" + msg.id)), msg);
+    var isRequest = msg.id !== undefined && typeof msg.method === "string";
+    switch (msg.method) {
+      case "ui/initialize":
+        respond(msg.id, {
+          protocolVersion: (msg.params && msg.params.protocolVersion) || "2026-01-26",
+          hostInfo: { name: "supasites-widget-preview", version: "1.0.0" },
+          hostCapabilities: { openLinks: {}, serverTools: {}, logging: {}, sandbox: { csp: { frameDomains: [ORIGIN], connectDomains: [ORIGIN] } } },
+          hostContext: hostContext(),
+        });
+        return;
+      case "ui/notifications/initialized":
+        initialized = true;
+        statusBox.textContent = "Connected (ui/notifications/initialized received)";
+        if (pendingResult) { var p = pendingResult; pendingResult = null; sendResult(p.label, p.result); }
+        return;
+      case "ui/notifications/size-changed":
+        if (msg.params && typeof msg.params.height === "number") frame.style.height = Math.ceil(msg.params.height) + "px";
+        return;
+      case "ui/open-link":
+        log("note", "open-link requested: " + (msg.params && msg.params.url));
+        respond(msg.id, {});
+        return;
+      case "tools/call":
+        var result = handleToolCall(msg.params);
+        setTimeout(function () { respond(msg.id, result); }, 400);
+        return;
+      case "ping":
+        respond(msg.id, {});
+        return;
+      case "notifications/message":
+        return;
+      default:
+        if (isRequest) respondError(msg.id, -32601, "Method not found: " + msg.method);
+    }
+  });
+
+  // ------------------------------------------------------------ controls
+  function load() {
+    initialized = false;
+    statusBox.textContent = "Waiting for ui/initialize…";
+    frame.style.height = "160px";
+    if (!data.html) {
+      frame.srcdoc = "<p style='font:14px system-ui;padding:12px'>No widget HTML. Run <code>bun scripts/widget-preview.ts</code>.</p>";
+      return;
+    }
+    frame.srcdoc = data.html;
+  }
+  function setTheme(next) {
+    theme = next;
+    document.documentElement.setAttribute("data-theme", theme);
+    document.getElementById("btn-theme").textContent = "Theme: " + theme;
+    if (initialized) notify("ui/notifications/host-context-changed", hostContext());
+  }
+  document.getElementById("btn-page").onclick = function () { sendResult("publish_page", pageResult()); };
+  document.getElementById("btn-private").onclick = function () { sendResult("get_page (private)", privateResult()); };
+  document.getElementById("btn-list").onclick = function () { sendResult("list_pages", listResult()); };
+  document.getElementById("btn-search").onclick = function () { sendResult("search_pages", searchResult("realtime")); };
+  document.getElementById("btn-empty").onclick = function () { sendResult("list_pages (empty)", { content: text("No pages yet."), structuredContent: { pages: [] } }); };
+  document.getElementById("btn-error").onclick = function () { sendResult("error", { isError: true, content: text("Page not found: nope1234") }); };
+  document.getElementById("btn-theme").onclick = function () { setTheme(theme === "light" ? "dark" : "light"); };
+  document.getElementById("opt-styles").onchange = function () { if (initialized) notify("ui/notifications/host-context-changed", hostContext()); };
+  document.getElementById("opt-narrow").onchange = function (e) { document.getElementById("frame-wrap").classList.toggle("narrow", e.target.checked); };
+  document.getElementById("btn-reload").onclick = function () { resetComments(); load(); sendResult("publish_page", pageResult()); };
+
+  // Query string: ?theme=dark&view=list|search|private|empty|error&narrow=1&styles=0
+  var qs = new URLSearchParams(location.search);
+  if (qs.get("styles") === "0") document.getElementById("opt-styles").checked = false;
+  if (qs.get("narrow") === "1") { document.getElementById("opt-narrow").checked = true; document.getElementById("frame-wrap").classList.add("narrow"); }
+  setTheme(qs.get("theme") === "dark" ? "dark" : "light");
+  load();
+  var view = qs.get("view");
+  if (view === "list") sendResult("list_pages", listResult());
+  else if (view === "search") sendResult("search_pages", searchResult("realtime"));
+  else if (view === "private") sendResult("get_page (private)", privateResult());
+  else if (view === "empty") document.getElementById("btn-empty").click();
+  else if (view === "error") document.getElementById("btn-error").click();
+  else sendResult("publish_page", pageResult());
+})();
+</script>
+</body>
+</html>
