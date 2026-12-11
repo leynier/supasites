@@ -78,7 +78,7 @@ export function ShareDialog({
   }, [copied]);
 
   async function copy() {
-    const link = `${window.location.origin}/p/${slug}`;
+    const link = url;
     try {
       await navigator.clipboard.writeText(link);
       setCopied(true);

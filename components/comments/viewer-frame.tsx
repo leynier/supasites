@@ -70,7 +70,9 @@ export function ViewerFrame({ src, title }: { src: string; title: string }) {
       // Refresh the toolbar's latest version while preserving an older selection.
       if (advanced) router.refresh();
       if (selectedVersion !== null) return;
-      if (advanced || reason === "feedback") setReload((value) => value + 1);
+      // A refreshed latestVersion remounts the frame once. Feedback has no
+      // version change, so it needs its own reload key.
+      if (reason === "feedback") setReload((value) => value + 1);
       if (advanced && reason !== "feedback") {
         toast.success(`Updated to v${version} by the agent`);
       }
@@ -176,7 +178,7 @@ export function ViewerFrame({ src, title }: { src: string; title: string }) {
       <LiveReload slug={slug} onUpdate={onUpdate} />
       <iframe
         // A new element per version keeps iframe navigations out of history.
-        key={`${src}:${reload}`}
+        key={`${src}:${selectedVersion ?? latestVersion}:${reload}`}
         ref={frameRef}
         sandbox="allow-scripts allow-forms allow-popups"
         src={src}

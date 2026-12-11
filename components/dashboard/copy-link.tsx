@@ -19,7 +19,7 @@ export function CopyLink({ slug }: { slug: string }) {
   }, [copied]);
 
   async function copy() {
-    const url = window.location.origin + path;
+    const url = origin + path;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
