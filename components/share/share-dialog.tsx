@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { setVisibilityAction } from "@/app/dashboard/actions";
 import { isVisibility, type Visibility } from "@/components/dashboard/types";
 import { useOrigin } from "@/components/share/use-origin";
+import { ExpirySettings } from "@/components/share/expiry-settings";
 import {
   VISIBILITY_OPTIONS,
   visibilityOption,
@@ -39,6 +40,7 @@ export type ShareDialogProps = {
   slug: string;
   title: string;
   visibility: Visibility;
+  expiresAt?: string | null;
   isOwner: boolean;
   /** Called after the server saved a new visibility (owners only). */
   onVisibilityChange?: (visibility: Visibility) => void;
@@ -48,6 +50,7 @@ export function ShareDialog({
   slug,
   title,
   visibility,
+  expiresAt = null,
   isOwner,
   onVisibilityChange,
 }: ShareDialogProps) {
@@ -203,6 +206,8 @@ export function ShareDialog({
             </span>
           </p>
         )}
+
+        <ExpirySettings slug={slug} expiresAt={expiresAt} isOwner={isOwner} />
 
         {value === "private" ? (
           <div
