@@ -24,7 +24,6 @@ export type PageSummary = {
   url: string;
   /** Open top-level comments (replies and resolved comments are not counted). */
   commentCount: number;
-  /** 0 until wave 2 adds pages.view_count. */
   viewCount: number;
   updatedAt: string;
 };
@@ -61,7 +60,20 @@ export type Comment = {
   body: string;
   resolved: boolean;
   createdAt: string;
+  /** Wave 2: the top-level comment this one replies to (one level of threading). */
+  parentId: string | null;
+  /** Wave 2: text quote of the selected passage (replies inherit their parent's). */
+  anchor: Anchor | null;
+  /** Wave 2: `agent` for replies posted through MCP. */
+  source: CommentSource;
+  /** Wave 2: the page version the comment was made on. */
+  version: number | null;
 };
+
+/** Wave 2: a text-quote selector of a passage in the page. */
+export type Anchor = { exact: string; prefix?: string; suffix?: string };
+
+export type CommentSource = "web" | "agent";
 
 export type PublishInput = {
   title: string;
@@ -90,3 +102,52 @@ export type PagesErrorCode = "not_found" | "forbidden" | "invalid" | "unauthenti
 // setVisibility(supabase: Supabase, slug: string, visibility: PageVisibility, opts?: OriginOption): Promise<PageSummary>
 // deletePage(supabase: Supabase, slug: string): Promise<void>                                        // also removes its Storage objects
 // listComments(supabase: Supabase, slug: string): Promise<Comment[]>                                // oldest first
+
+// ---------------------------------------------------------------------------
+// Wave 2
+// ---------------------------------------------------------------------------
+
+export type PageVersionRow = Database["public"]["Tables"]["page_versions"]["Row"];
+
+export type PageVersion = {
+  version: number;
+  sizeBytes: number;
+  createdAt: string;
+  /** True for the page's current version. */
+  current: boolean;
+  /** `<origin>/raw/<slug>?v=<version>` */
+  rawUrl: string;
+};
+
+export type SearchResult = PageSummary & {
+  /** Short excerpt with the matches wrapped in « and ». */
+  snippet: string;
+  rank: number;
+};
+
+/** An unresolved top-level comment on one of the caller's pages, with its replies. */
+export type FeedbackItem = Comment & {
+  pageSlug: string;
+  pageTitle: string;
+  pageUrl: string;
+  /** The page's current version (compare with `version` to see if the comment predates a fix). */
+  pageVersion: number;
+  replies: Comment[];
+};
+
+// Wave 2 signatures. Each lives in its own file and is imported directly from it:
+//
+// lib/pages/versions.ts
+//   listVersions(supabase: Supabase, slug: string, opts?: OriginOption): Promise<PageVersion[]>      // newest first
+//   rollbackPage(supabase: Supabase, slug: string, version: number, opts?: OriginOption): Promise<PublishResult>  // publishes that version's content as a new version
+// lib/pages/search.ts
+//   searchPages(supabase: Supabase, query: string, opts?: { limit?: number } & OriginOption): Promise<SearchResult[]>  // own pages + public pages
+// lib/pages/feedback.ts
+//   listOpenFeedback(supabase: Supabase, opts?: { slug?: string } & OriginOption): Promise<FeedbackItem[]>  // oldest first
+//   replyToComment(supabase: Supabase, commentId: string, body: string): Promise<Comment>           // source 'agent', same page and anchor
+//   resolveComment(supabase: Supabase, commentId: string): Promise<Comment>
+//
+// Wave 2 changes to wave 1 functions (lib/pages/index.ts):
+//   publishPage also inserts a page_versions row and sets content_text (plain text: tags stripped for HTML, Markdown as text).
+//   commentCount counts open top-level comments only (resolved = false and parent_id is null).
+//   viewCount comes from pages.view_count; listComments returns the new Comment fields.

@@ -16,7 +16,9 @@ import {
 import {
   PAGE_FORMATS,
   PAGE_VISIBILITIES,
+  type Anchor,
   type Comment,
+  type CommentSource,
   type CommentRow,
   type OriginOption,
   type PageContent,
@@ -38,7 +40,8 @@ export { escapeHtml, renderMarkdownDocument } from "./render";
 const PAGE_COLUMNS = "id, owner_id, slug, title, format, visibility, version, size_bytes, created_at, updated_at";
 /** Page columns plus the number of open comments (filter with `.eq("comments.resolved", false)`). */
 const PAGE_WITH_COUNT = "id, owner_id, slug, title, format, visibility, version, size_bytes, created_at, updated_at, comments(count)";
-const COMMENT_COLUMNS = "id, page_id, author_id, author_name, author_avatar, body, resolved, created_at";
+export const COMMENT_COLUMNS =
+  "id, page_id, author_id, author_name, author_avatar, body, resolved, created_at, parent_id, anchor, source, version";
 
 type PageFields = Pick<
   PageRow,
@@ -298,7 +301,14 @@ export async function deletePage(supabase: Supabase, slug: string): Promise<void
   if (!data?.length) throw new PagesError("not_found", "Page not found.");
 }
 
-function toComment(row: Pick<CommentRow, "id" | "page_id" | "author_id" | "author_name" | "author_avatar" | "body" | "resolved" | "created_at">): Comment {
+/** Maps a comments row (selected with COMMENT_COLUMNS) to the Comment contract type. */
+export function toComment(
+  row: Pick<
+    CommentRow,
+    | "id" | "page_id" | "author_id" | "author_name" | "author_avatar" | "body" | "resolved" | "created_at"
+    | "parent_id" | "anchor" | "source" | "version"
+  >,
+): Comment {
   return {
     id: row.id,
     pageId: row.page_id,
@@ -308,6 +318,10 @@ function toComment(row: Pick<CommentRow, "id" | "page_id" | "author_id" | "autho
     body: row.body,
     resolved: row.resolved,
     createdAt: row.created_at,
+    parentId: row.parent_id,
+    anchor: (row.anchor as Anchor | null) ?? null,
+    source: row.source as CommentSource,
+    version: row.version,
   };
 }
 

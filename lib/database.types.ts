@@ -16,6 +16,7 @@ export type Database = {
     Tables: {
       comments: {
         Row: {
+          anchor: Json | null
           author_avatar: string | null
           author_id: string
           author_name: string
@@ -23,10 +24,14 @@ export type Database = {
           created_at: string
           id: string
           page_id: string
+          parent_id: string | null
           resolved: boolean
+          source: string
+          version: number | null
         }
         ComputedFields: never
         Insert: {
+          anchor?: Json | null
           author_avatar?: string | null
           author_id?: string
           author_name: string
@@ -34,9 +39,13 @@ export type Database = {
           created_at?: string
           id?: string
           page_id: string
+          parent_id?: string | null
           resolved?: boolean
+          source?: string
+          version?: number | null
         }
         Update: {
+          anchor?: Json | null
           author_avatar?: string | null
           author_id?: string
           author_name?: string
@@ -44,7 +53,10 @@ export type Database = {
           created_at?: string
           id?: string
           page_id?: string
+          parent_id?: string | null
           resolved?: boolean
+          source?: string
+          version?: number | null
         }
         Relationships: [
           {
@@ -54,12 +66,57 @@ export type Database = {
             referencedRelation: "pages"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "comments_parent_id_fkey"
+            columns: ["parent_id"]
+            isOneToOne: false
+            referencedRelation: "comments"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      page_versions: {
+        Row: {
+          created_at: string
+          id: string
+          page_id: string
+          size_bytes: number
+          storage_path: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          page_id: string
+          size_bytes?: number
+          storage_path: string
+          version: number
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          page_id?: string
+          size_bytes?: number
+          storage_path?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "page_versions_page_id_fkey"
+            columns: ["page_id"]
+            isOneToOne: false
+            referencedRelation: "pages"
+            referencedColumns: ["id"]
+          },
         ]
       }
       pages: {
         Row: {
+          content_text: string | null
           created_at: string
           format: string
+          fts: unknown
           id: string
           owner_id: string
           size_bytes: number
@@ -67,12 +124,15 @@ export type Database = {
           title: string
           updated_at: string
           version: number
+          view_count: number
           visibility: string
         }
         ComputedFields: never
         Insert: {
+          content_text?: string | null
           created_at?: string
           format: string
+          fts?: never
           id?: string
           owner_id?: string
           size_bytes?: number
@@ -80,11 +140,14 @@ export type Database = {
           title: string
           updated_at?: string
           version?: number
+          view_count?: number
           visibility?: string
         }
         Update: {
+          content_text?: string | null
           created_at?: string
           format?: string
+          fts?: never
           id?: string
           owner_id?: string
           size_bytes?: number
@@ -92,6 +155,7 @@ export type Database = {
           title?: string
           updated_at?: string
           version?: number
+          view_count?: number
           visibility?: string
         }
         Relationships: []
@@ -123,7 +187,23 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      record_view: { Args: { p_slug: string }; Returns: undefined }
+      search_pages: {
+        Args: { match_limit?: number; q: string }
+        Returns: {
+          format: string
+          id: string
+          owner_id: string
+          rank: number
+          slug: string
+          snippet: string
+          title: string
+          updated_at: string
+          version: number
+          view_count: number
+          visibility: string
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never
