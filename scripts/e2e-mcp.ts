@@ -142,7 +142,9 @@ async function rawText(ctx: Ctx, query = ""): Promise<{ status: number; body: st
 async function openFeedback(ctx: Ctx): Promise<{ result: ToolCallResult; item: Obj | undefined }> {
   const result = await need(ctx.mcp, "MCP session").callTool("list_open_feedback", { slug: need(ctx.page, "published page").slug });
   const commentId = need(ctx.commentId, "comment id");
-  const items = firstArray(result.structuredContent, "feedback", "items", "comments") ?? [];
+  // list_open_feedback groups comments by page: { feedback: [{ page, comments: [...] }] }.
+  const groups = firstArray(result.structuredContent, "feedback", "items", "comments") ?? [];
+  const items = groups.flatMap((group) => (Array.isArray(group.comments) ? (group.comments as Obj[]) : [group]));
   return { result, item: items.find((item) => item.id === commentId) };
 }
 
