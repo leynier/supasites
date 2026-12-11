@@ -43,6 +43,29 @@ export type PageChannelOptions = {
 
 const MAX_NAME_CHARS = 64;
 
+type PageUpdatedListener = (payload: PageUpdatedPayload) => void;
+
+/** Listeners for `page-updated`, by slug, fed by the one channel usePageChannel owns. */
+const pageUpdatedListeners = new Map<string, Set<PageUpdatedListener>>();
+
+/**
+ * Listen to Broadcast `page-updated` on `page:<slug>` WITHOUT opening a second
+ * channel: the viewer's usePageChannel (mounted by PresenceAvatars) forwards
+ * every event here. Returns an unsubscribe function.
+ */
+export function subscribePageUpdated(slug: string, listener: PageUpdatedListener) {
+  let listeners = pageUpdatedListeners.get(slug);
+  if (!listeners) {
+    listeners = new Set();
+    pageUpdatedListeners.set(slug, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) pageUpdatedListeners.delete(slug);
+  };
+}
+
 /**
  * Owns the ONE Realtime channel `page:<slug>` of the viewer: Presence now,
  * Broadcast `page-updated` too. Add every other listener for this topic here;
@@ -96,6 +119,13 @@ export function usePageChannel(
       .on("broadcast", { event: "page-updated" }, ({ payload }) => {
         if (active && isPageUpdated(payload)) {
           latest.current.options.onPageUpdated?.(payload);
+          for (const listener of pageUpdatedListeners.get(slug) ?? []) {
+            try {
+              listener(payload);
+            } catch (error) {
+              console.error("[page-channel] page-updated listener", error);
+            }
+          }
         }
       })
       .subscribe((state, error) => {
