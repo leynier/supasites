@@ -18,7 +18,11 @@ import {
   formatRelative,
   plural,
 } from "@/components/dashboard/format";
-import type { DashboardPage } from "@/components/dashboard/types";
+import {
+  dashboardHref,
+  DEFAULT_SEARCH_MODE,
+  type DashboardPage,
+} from "@/components/dashboard/types";
 import { VisibilitySelect } from "@/components/dashboard/visibility-select";
 import { ShareDialog } from "@/components/share/share-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +35,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import type { SearchMode } from "@/lib/pages";
 
 const MATCH_RE = /«([^»]*)»/g;
 
@@ -38,11 +43,13 @@ export function PageList({
   pages,
   now,
   query = "",
+  mode = DEFAULT_SEARCH_MODE,
 }: {
   pages: DashboardPage[];
   now: number;
   /** The search, when the list holds search results (ranked). */
   query?: string;
+  mode?: SearchMode;
 }) {
   if (query) {
     return (
@@ -53,7 +60,11 @@ export function PageList({
             &ldquo;{query}&rdquo;
           </span>
         </p>
-        {pages.length === 0 ? <NoResults query={query} /> : <Cards pages={pages} now={now} />}
+        {pages.length === 0 ? (
+          <NoResults query={query} mode={mode} />
+        ) : (
+          <Cards pages={pages} now={now} />
+        )}
       </div>
     );
   }
@@ -177,7 +188,7 @@ function Snippet({ text }: { text: string }) {
   );
 }
 
-function NoResults({ query }: { query: string }) {
+function NoResults({ query, mode }: { query: string; mode: SearchMode }) {
   return (
     <Card>
       <CardHeader>
@@ -188,13 +199,14 @@ function NoResults({ query }: { query: string }) {
           No pages match &ldquo;{query}&rdquo;
         </CardTitle>
         <CardDescription className="max-w-prose">
-          Search looks for whole words in the titles and text of your pages.
-          Try fewer or different words.
+          {mode === "text"
+            ? "Try fewer or different words."
+            : "Try describing the topic in a different way."}
         </CardDescription>
       </CardHeader>
       <CardFooter>
         <Button asChild variant="outline">
-          <Link href="/dashboard">Clear search</Link>
+          <Link href={dashboardHref("", mode)}>Clear search</Link>
         </Button>
       </CardFooter>
     </Card>

@@ -29,6 +29,7 @@ export * from "./types";
 export { PagesError, siteOrigin } from "./shared";
 export { contentToText, escapeHtml, htmlToText, renderMarkdownDocument } from "./render";
 export { getPageContent, publishPage } from "./publish";
+export { searchPages } from "./search";
 export { listVersions, rollbackPage } from "./versions";
 export { embedPage, embeddingText } from "./embed";
 

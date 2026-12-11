@@ -2,8 +2,21 @@
 
 import { revalidatePath } from "next/cache";
 
-import { isVisibility, type ActionResult } from "@/components/dashboard/types";
+import {
+  isVisibility,
+  readDashboardMode,
+  readDashboardQuery,
+  type ActionResult,
+} from "@/components/dashboard/types";
+import { searchPages } from "@/lib/pages";
 import { createClient } from "@/lib/supabase/server";
+
+import {
+  getDashboardSession,
+  ownPages,
+  toDashboardPage,
+  type PagesResult,
+} from "./page-data";
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -32,6 +45,48 @@ function dbFailure(
     return fail("You can only change your own pages.");
   }
   return fail(fallback);
+}
+
+export async function searchDashboardPages(
+  rawQuery: unknown,
+  rawMode: unknown,
+): Promise<PagesResult> {
+  const { supabase, userId } = await getDashboardSession();
+  if (!userId) return { ok: false, reason: "search" };
+
+  const query = readDashboardQuery(rawQuery);
+  if (!query) return { ok: true, pages: [] };
+
+  try {
+    const hits = await searchPages(supabase, query, {
+      mode: readDashboardMode(rawMode),
+      limit: 50,
+    });
+    if (hits.length === 0) return { ok: true, pages: [] };
+
+    // The shared search also finds public pages. Dashboard cards are only
+    // for pages the caller can manage, and need the latest counts and expiry.
+    const { data: rows, error } = await ownPages(supabase, userId).in(
+      "id",
+      hits.map((hit) => hit.id),
+    );
+    if (error) {
+      console.error("[dashboard] search rows failed", error.code, error.message);
+      return { ok: false, reason: "search" };
+    }
+
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return {
+      ok: true,
+      pages: hits.flatMap((hit) => {
+        const row = byId.get(hit.id);
+        return row ? [toDashboardPage(row, hit.snippet)] : [];
+      }),
+    };
+  } catch (error) {
+    console.error("[dashboard] search failed", error);
+    return { ok: false, reason: "search" };
+  }
 }
 
 export async function setVisibilityAction(
