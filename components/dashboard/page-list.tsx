@@ -12,6 +12,7 @@ import {
 
 import { CopyLink } from "@/components/dashboard/copy-link";
 import { DeletePageButton } from "@/components/dashboard/delete-page-button";
+import { ExpiryBadge } from "@/components/dashboard/expiry-badge";
 import {
   formatAbsolute,
   formatCount,
@@ -117,6 +118,7 @@ function PageCard({ page, now }: { page: DashboardPage; now: number }) {
             count={page.commentCount}
             noun="open comment"
           />
+          <ExpiryBadge expiresAt={page.expiresAt} now={now} />
         </CardDescription>
         {page.snippet ? <Snippet text={page.snippet} /> : null}
       </CardHeader>
@@ -134,6 +136,7 @@ function PageCard({ page, now }: { page: DashboardPage; now: number }) {
             slug={page.slug}
             title={title}
             visibility={page.visibility}
+            expiresAt={page.expiresAt}
             isOwner
           />
           <DeletePageButton slug={page.slug} title={title} />

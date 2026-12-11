@@ -11,6 +11,7 @@ import {
   type PageComment,
 } from "@/components/comments/types";
 import { ViewerFrame } from "@/components/comments/viewer-frame";
+import { ExpiryBadge } from "@/components/dashboard/expiry-badge";
 import { ShareDialog } from "@/components/share/share-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { PresenceAvatars } from "@/components/viewer/presence-avatars";
+import { RelatedPages } from "@/components/viewer/related-pages";
 import { VersionSelect } from "@/components/viewer/version-select";
 import { createClient } from "@/lib/supabase/server";
 
@@ -31,7 +33,6 @@ type ViewerSearchParams = Promise<Record<string, string | string[] | undefined>>
 
 type Visibility = "public" | "unlisted" | "private";
 
-// Columns this view needs. Local until lib/database.types.ts has wave 2.
 type ViewerPage = {
   id: string;
   owner_id: string;
@@ -39,6 +40,7 @@ type ViewerPage = {
   title: string;
   version: number;
   visibility: string;
+  expires_at: string | null;
   comments: PageComment[] | null;
 };
 
@@ -93,7 +95,7 @@ async function Viewer({
     supabase
       .from("pages")
       .select(
-        `id, owner_id, slug, title, version, visibility, comments(${COMMENT_COLUMNS})`,
+        `id, owner_id, slug, title, version, visibility, expires_at, comments(${COMMENT_COLUMNS})`,
       )
       .eq("slug", slug)
       .order("created_at", { referencedTable: "comments", ascending: true })
@@ -166,6 +168,7 @@ async function Viewer({
                 Yours
               </Badge>
             ) : null}
+            <ExpiryBadge expiresAt={page.expires_at} />
           </div>
           <div className="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-1">
             <div className="hidden items-center sm:flex">
@@ -182,8 +185,12 @@ async function Viewer({
               slug={page.slug}
               title={page.title}
               visibility={asVisibility(page.visibility)}
+              expiresAt={page.expires_at}
               isOwner={isOwner}
             />
+            <Suspense fallback={null}>
+              <RelatedPages slug={page.slug} />
+            </Suspense>
             <Button asChild variant="ghost" size="sm" className="px-2 sm:px-3">
               <a
                 href={rawUrl}
