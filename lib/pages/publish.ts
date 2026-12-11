@@ -1,3 +1,4 @@
+import { broadcastPageUpdated, type PageUpdateReason } from "./live";
 import { contentToText, renderMarkdownDocument } from "./render";
 import {
   BUCKET,
@@ -84,6 +85,7 @@ export async function publishNewVersion(
   page: PageFields,
   input: { title: string; content: string; visibility?: PageVisibility },
   origin: string,
+  reason: PageUpdateReason = "publish",
 ): Promise<PublishResult> {
   const format = page.format as PageFormat;
   const bytes = utf8Bytes(input.content);
@@ -113,6 +115,7 @@ export async function publishNewVersion(
   if (versionError && versionError.code !== "23505") toPagesError("insert page version", versionError);
 
   const commentCount = await countOpenComments(supabase, data.id);
+  await broadcastPageUpdated(supabase, data.slug, data.version, reason);
   return { ...toSummary(data, commentCount, origin), created: false };
 }
 
@@ -175,6 +178,7 @@ export async function publishPage(supabase: Supabase, input: PublishInput, opts?
       if (cleanupError) toPagesError("clean up page after failed publish", cleanupError);
       throw publishError;
     }
+    await broadcastPageUpdated(supabase, data.slug, data.version, "publish");
     return { ...toSummary(data, 0, origin), created: true };
   }
   throw new PagesError("conflict", "Could not allocate a page link; try again.");

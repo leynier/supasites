@@ -1,4 +1,5 @@
 import { COMMENT_COLUMNS, toComment } from "./index";
+import { broadcastPageUpdated } from "./live";
 import { PagesError, isSlug, requireUserId, siteOrigin, toPagesError } from "./shared";
 import type { Comment, FeedbackItem, OriginOption, Supabase } from "./types";
 
@@ -12,6 +13,16 @@ function requireCommentId(commentId: unknown): string {
     throw new PagesError("not_found", "Comment not found.");
   }
   return commentId.trim().toLowerCase();
+}
+
+/** Tells viewers of the comment's page that its feedback changed. Never throws. */
+async function broadcastFeedback(supabase: Supabase, pageId: string): Promise<void> {
+  const { data: page, error } = await supabase.from("pages").select("slug, version").eq("id", pageId).maybeSingle();
+  if (error || !page) {
+    if (error) console.error(`[pages] get page for feedback broadcast failed: ${error.code} ${error.message}`);
+    return;
+  }
+  await broadcastPageUpdated(supabase, page.slug, page.version, "feedback");
 }
 
 function normalizeBody(body: unknown): string {
@@ -127,6 +138,7 @@ export async function replyToComment(supabase: Supabase, commentId: string, body
     .select(COMMENT_COLUMNS)
     .single();
   if (error) throw toPagesError("reply to comment", error);
+  await broadcastFeedback(supabase, data.page_id);
   return toComment(data);
 }
 
@@ -141,7 +153,10 @@ export async function resolveComment(supabase: Supabase, commentId: string): Pro
     .eq("id", id)
     .select(COMMENT_COLUMNS);
   if (error) throw toPagesError("resolve comment", error);
-  if (data.length) return toComment(data[0]);
+  if (data.length) {
+    await broadcastFeedback(supabase, data[0].page_id);
+    return toComment(data[0]);
+  }
 
   // Zero rows: RLS hid the row from the update. Tell "not yours" apart from "does not exist".
   const { data: visible, error: readError } = await supabase.from("comments").select("id").eq("id", id).maybeSingle();

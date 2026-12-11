@@ -58,5 +58,5 @@ export async function rollbackPage(
     { id: page.id, ownerId: page.owner_id, format, version: page.version, title: page.title },
     version,
   );
-  return publishNewVersion(supabase, page, { title: page.title, content }, originOf(opts));
+  return publishNewVersion(supabase, page, { title: page.title, content }, originOf(opts), "rollback");
 }
