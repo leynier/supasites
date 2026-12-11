@@ -66,9 +66,9 @@ export function SupabaseStack({ githubUrl }: { githubUrl: string }) {
             Built entirely on Supabase, open source from day one
           </h2>
           <p className="text-base leading-relaxed text-muted-foreground">
-            Created for Supabase Builder Day. Every layer — OAuth 2.1 for coding
-            agents, Postgres RLS, Realtime, vector embeddings, and scheduled
-            expiry — runs on native Supabase primitives. Inspect the full source
+            Created for Supabase Builder Day. Every layer runs on native Supabase primitives: OAuth 2.1 for coding
+            agents, Postgres RLS, Realtime, vector embeddings and scheduled
+            expiry. Inspect the full source
             or self-host it on your own Supabase project.
           </p>
           <div className="flex flex-wrap gap-2 pt-2">

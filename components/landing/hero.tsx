@@ -51,7 +51,7 @@ export function Hero({
               id="hero-heading"
               className="max-w-2xl text-4xl font-semibold tracking-tight text-foreground sm:text-5xl lg:text-[3.35rem] lg:leading-[1.06]"
             >
-              Publish pages from your coding agent. Close the review loop.
+              Publish pages from your coding agent and close the review loop
             </h1>
 
             <p className="max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
