@@ -369,7 +369,8 @@ const steps: Step<Ctx>[] = [
           method: "initialize",
           params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } },
         });
-        check(status === 401, `POST /mcp with a token with a tampered ${label} → ${status}, expected 401`);
+        // 401 from our verifier, or 403 when an edge firewall (Vercel) blocks an obviously forged JWT first.
+        check(status === 401 || status === 403, `POST /mcp with a token with a tampered ${label} → ${status}, expected 401 (or 403 from the edge firewall)`);
       }
       return "signature, payload and alg none → 401";
     },
