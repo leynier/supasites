@@ -9,7 +9,7 @@
  * `steps` below; register cleanups with `ctx.defer()` as soon as something is created.
  */
 import { scriptEnv, type ScriptEnv } from "./lib/env";
-import { McpHttp, WAVE1_TOOLS, WAVE2_TOOLS, WIDGET_URI, widgetUri, type ToolCallResult, type ToolInfo } from "./lib/mcp-rpc";
+import { McpHttp, WAVE1_TOOLS, WAVE2_TOOLS, WAVE3_TOOLS, WIDGET_URI, widgetUri, type ToolCallResult, type ToolInfo } from "./lib/mcp-rpc";
 import {
   SCOPES,
   REDIRECT_URI,
@@ -45,6 +45,9 @@ type Ctx = BaseContext &
     user?: TestUser;
     code?: string;
     accessToken?: string;
+    refreshToken?: string;
+    /** Access token from the refresh grant (wave 3). */
+    refreshedToken?: string;
     mcp?: McpHttp;
     tools?: ToolInfo[];
     page?: { slug: string; url: string; title: string };
@@ -221,7 +224,8 @@ const steps: Step<Ctx>[] = [
           code_challenge: need(ctx.pkce, "PKCE").challenge,
           code_challenge_method: "S256",
           state: need(ctx.state, "state"),
-          scope: SCOPES.join(" "),
+          // Real clients add offline_access themselves (the server never advertises it).
+          scope: [...SCOPES, "offline_access"].join(" "),
           resource: ctx.mcpUrl,
         }).toString();
         return url;
@@ -290,12 +294,47 @@ const steps: Step<Ctx>[] = [
       );
       check(status === 200 && body.access_token, `token → ${status}: ${body.error_description ?? body.error ?? JSON.stringify(body)}`);
       ctx.accessToken = body.access_token;
+      ctx.refreshToken = body.refresh_token;
       const claims = decodeJwt(body.access_token);
       check(claims.client_id === clientId, `client_id claim is ${claims.client_id}, expected ${clientId}`);
       const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
       check(aud.includes("authenticated"), `aud is ${JSON.stringify(claims.aud)}, expected "authenticated"`);
       check(claims.iss === `${ctx.supabaseUrl}/auth/v1`, `iss is ${claims.iss}`);
       return `scope "${claims.scope ?? ""}", refresh token ${body.refresh_token ? "yes" : "no"}`;
+    },
+  },
+  {
+    name: "token exchange issued a refresh token",
+    async run(ctx) {
+      check(ctx.refreshToken, "no refresh_token in the token response although offline_access was requested");
+      return "offline_access honored";
+    },
+  },
+  {
+    name: "refresh token grant",
+    async run(ctx) {
+      const as = need(ctx.as, "AS metadata");
+      const clientId = need(ctx.client, "client").client_id;
+      const oldAccess = need(ctx.accessToken, "access token");
+      const oldRefresh = need(ctx.refreshToken, "refresh token");
+      const { status, body } = await getJson<{ access_token?: string; refresh_token?: string; error?: string; error_description?: string }>(
+        as.token_endpoint,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+          body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: oldRefresh, client_id: clientId }),
+        },
+      );
+      check(status === 200 && body.access_token, `refresh → ${status}: ${body.error_description ?? body.error ?? "no access_token"}`);
+      check(body.access_token !== oldAccess, "refresh returned the same access token");
+      check(body.refresh_token, "refresh returned no refresh_token");
+      const rotated = body.refresh_token !== oldRefresh;
+      const claims = decodeJwt(body.access_token);
+      check(claims.client_id === clientId, `refreshed client_id claim is ${claims.client_id}, expected ${clientId}`);
+      check(claims.sub === need(ctx.user, "signed-in user").userId, `refreshed sub is ${claims.sub}`);
+      ctx.refreshedToken = body.access_token;
+      ctx.refreshToken = body.refresh_token;
+      return `new access token, refresh token ${rotated ? "rotated" : "NOT rotated"}`;
     },
   },
   {
@@ -309,6 +348,30 @@ const steps: Step<Ctx>[] = [
         params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } },
       });
       check(status === 401, `POST /mcp with a password-session token → ${status}, expected 401`);
+    },
+  },
+  {
+    name: "tampered tokens are rejected",
+    async run(ctx) {
+      const token = need(ctx.accessToken, "access token");
+      const [header, payload, signature] = token.split(".");
+      // Swap a leading signature character: the last one of an ES256 signature carries only 2 of
+      // its 6 bits, so changing it can leave the decoded signature (and the token) still valid.
+      const badSignature = `${header}.${payload}.${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
+      // Re-encoded payload with another client_id under the original signature.
+      const claims = { ...decodeJwt(token), client_id: "00000000-0000-0000-0000-000000000000" };
+      const badPayload = `${header}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.${signature}`;
+      const unsigned = `${Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url")}.${payload}.`;
+      for (const [label, bad] of [["signature", badSignature], ["payload", badPayload], ["alg none", unsigned]] as const) {
+        const { status } = await new McpHttp(ctx.mcpUrl, bad).post({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } },
+        });
+        check(status === 401, `POST /mcp with a token with a tampered ${label} → ${status}, expected 401`);
+      }
+      return "signature, payload and alg none → 401";
     },
   },
   {
@@ -384,7 +447,7 @@ const steps: Step<Ctx>[] = [
   // Wave 2: versions, search, views, bridge and the feedback loop
   // ---------------------------------------------------------------------------
   {
-    name: "tools/list has the wave 2 tools and the card-v2 widget",
+    name: "tools/list has the wave 2 tools and the current widget",
     async run(ctx) {
       const { tools } = await need(ctx.mcp, "MCP session").request<{ tools: ToolInfo[] }>("tools/list");
       ctx.tools = tools;
@@ -539,6 +602,30 @@ const steps: Step<Ctx>[] = [
       const { result: feedback, item } = await openFeedback(ctx);
       check(!item, `list_open_feedback still lists the resolved comment: ${shape(feedback.structuredContent)}`);
       return `commentCount back to ${page.commentCount}`;
+    },
+  },
+
+  // ---------------------------------------------------------------------------
+  // Wave 3: identity with the refreshed token
+  // ---------------------------------------------------------------------------
+  {
+    name: "whoami with the refreshed access token",
+    async run(ctx) {
+      // A new MCP session authenticated only by the token from the refresh grant.
+      const mcp = new McpHttp(ctx.mcpUrl, need(ctx.refreshedToken, "refreshed access token"));
+      await mcp.initialize();
+      const { tools } = await mcp.request<{ tools: ToolInfo[] }>("tools/list");
+      const names = tools.map((t) => t.name);
+      const missing = WAVE3_TOOLS.filter((name) => !names.includes(name));
+      check(missing.length === 0, `missing tools: ${missing.join(", ")}`);
+
+      const result = await mcp.callTool("whoami", {});
+      const sc = result.structuredContent ?? {};
+      const user = sc.user as Obj | undefined;
+      const userId = need(ctx.user, "signed-in user").userId;
+      check(isObj(user) && user.id === userId, `whoami user.id is ${user?.id}, expected ${userId}: ${shape(sc)}`);
+      check(typeof sc.pageCount === "number" && sc.pageCount >= 1, `whoami pageCount should be a number >= 1 (the test page exists): ${shape(sc)}`);
+      return `${user.userName ?? "?"}, ${sc.pageCount} pages`;
     },
   },
 ];

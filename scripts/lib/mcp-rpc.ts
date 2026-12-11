@@ -14,8 +14,10 @@ export const WAVE2_TOOLS = [
   "resolve_comment",
 ] as const;
 
+export const WAVE3_TOOLS = ["whoami"] as const;
+
 /** The card widget resource the app tools point at (bumped whenever the widget changes). */
-export const WIDGET_URI = "ui://supasites/card-v2.html";
+export const WIDGET_URI = "ui://supasites/card-v3.html";
 
 /** The protocol version the raw client offers in `initialize`. */
 export const CLIENT_PROTOCOL_VERSION = "2025-06-18";
