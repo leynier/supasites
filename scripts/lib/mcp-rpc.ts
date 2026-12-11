@@ -5,6 +5,18 @@
 
 export const WAVE1_TOOLS = ["publish_page", "list_pages", "get_page", "set_visibility", "delete_page", "list_comments"] as const;
 
+export const WAVE2_TOOLS = [
+  "list_versions",
+  "rollback_page",
+  "search_pages",
+  "list_open_feedback",
+  "reply_to_comment",
+  "resolve_comment",
+] as const;
+
+/** The card widget resource the app tools point at (bumped whenever the widget changes). */
+export const WIDGET_URI = "ui://supasites/card-v2.html";
+
 /** The protocol version the raw client offers in `initialize`. */
 export const CLIENT_PROTOCOL_VERSION = "2025-06-18";
 

@@ -9,7 +9,7 @@
  * `steps` below; register cleanups with `ctx.defer()` as soon as something is created.
  */
 import { scriptEnv, type ScriptEnv } from "./lib/env";
-import { McpHttp, WAVE1_TOOLS, widgetUri, type ToolInfo } from "./lib/mcp-rpc";
+import { McpHttp, WAVE1_TOOLS, WAVE2_TOOLS, WIDGET_URI, widgetUri, type ToolCallResult, type ToolInfo } from "./lib/mcp-rpc";
 import {
   SCOPES,
   REDIRECT_URI,
@@ -49,7 +49,16 @@ type Ctx = BaseContext &
     tools?: ToolInfo[];
     page?: { slug: string; url: string; title: string };
     createdSlugs: string[];
+    // Wave 2
+    pageId?: string;
+    v2Word?: string;
+    commentId?: string;
+    commentCountBefore?: number;
   };
+
+/** Text of the first test page (wave 1) and the passage the feedback comment anchors to. */
+const V1_SENTENCE = "Published by the SupaSites e2e script.";
+const ANCHOR = { prefix: "Published by the ", exact: "SupaSites e2e script", suffix: "." };
 
 const need = <T>(value: T | undefined, what: string): T => {
   if (value === undefined) throw new Error(`missing ${what} from an earlier step`);
@@ -69,6 +78,72 @@ async function publishTestPage(ctx: Ctx, title: string, content: string) {
   });
   check(typeof page?.url === "string" && page.url.endsWith(`/p/${slug}`), `publish_page page.url should end with /p/${slug}, got ${page?.url}`);
   return { slug, url: page.url as string, result };
+}
+
+const shape = (value: unknown): string => JSON.stringify(value ?? null).slice(0, 600);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type Obj = Record<string, unknown>;
+const isObj = (value: unknown): value is Obj => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The first array in structuredContent (its key is not pinned by the contract), preferring `keys`. */
+function firstArray(sc: Obj | undefined, ...keys: string[]): Obj[] | undefined {
+  if (!sc) return undefined;
+  for (const key of keys) if (Array.isArray(sc[key])) return sc[key] as Obj[];
+  const any = Object.values(sc).find(Array.isArray);
+  return any as Obj[] | undefined;
+}
+
+/** Depth-first search for an object matching `match` anywhere in `value`. */
+function findObject(value: unknown, match: (o: Obj) => boolean): Obj | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findObject(item, match);
+      if (found) return found;
+    }
+  } else if (isObj(value)) {
+    if (match(value)) return value;
+    for (const child of Object.values(value)) {
+      const found = findObject(child, match);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/** camelCase or snake_case field. */
+const field = (o: Obj | undefined, camel: string, snake: string): unknown => o?.[camel] ?? o?.[snake];
+
+async function getPageSc(ctx: Ctx): Promise<{ page: Obj; sc: Obj }> {
+  const slug = need(ctx.page, "published page").slug;
+  const result = await need(ctx.mcp, "MCP session").callTool("get_page", { slug });
+  const sc = result.structuredContent ?? {};
+  check(isObj(sc.page), `get_page structuredContent.page missing: ${shape(sc)}`);
+  return { page: sc.page, sc };
+}
+
+async function viewCount(ctx: Ctx): Promise<number> {
+  const { page } = await getPageSc(ctx);
+  check(typeof page.viewCount === "number", `get_page page.viewCount is not a number: ${shape(page)}`);
+  return page.viewCount;
+}
+
+async function commentCount(ctx: Ctx): Promise<number> {
+  const { page } = await getPageSc(ctx);
+  check(typeof page.commentCount === "number", `get_page page.commentCount is not a number: ${shape(page)}`);
+  return page.commentCount;
+}
+
+async function rawText(ctx: Ctx, query = ""): Promise<{ status: number; body: string }> {
+  const slug = need(ctx.page, "published page").slug;
+  const res = await fetch(`${ctx.base}/raw/${slug}${query}`);
+  return { status: res.status, body: await res.text() };
+}
+
+async function openFeedback(ctx: Ctx): Promise<{ result: ToolCallResult; item: Obj | undefined }> {
+  const result = await need(ctx.mcp, "MCP session").callTool("list_open_feedback", { slug: need(ctx.page, "published page").slug });
+  const commentId = need(ctx.commentId, "comment id");
+  const items = firstArray(result.structuredContent, "feedback", "items", "comments") ?? [];
+  return { result, item: items.find((item) => item.id === commentId) };
 }
 
 const steps: Step<Ctx>[] = [
@@ -300,6 +375,168 @@ const steps: Step<Ctx>[] = [
       const missing = await fetch(`${ctx.base}/raw/zzzzzzzz`);
       await missing.body?.cancel();
       check(missing.status === 404, `GET /raw/zzzzzzzz → ${missing.status}, expected 404`);
+    },
+  },
+
+  // ---------------------------------------------------------------------------
+  // Wave 2: versions, search, views, bridge and the feedback loop
+  // ---------------------------------------------------------------------------
+  {
+    name: "tools/list has the wave 2 tools and the card-v2 widget",
+    async run(ctx) {
+      const { tools } = await need(ctx.mcp, "MCP session").request<{ tools: ToolInfo[] }>("tools/list");
+      ctx.tools = tools;
+      const names = tools.map((t) => t.name);
+      const missing = WAVE2_TOOLS.filter((name) => !names.includes(name));
+      check(missing.length === 0, `missing tools: ${missing.join(", ")} (got ${names.join(", ")})`);
+      for (const name of ["publish_page", "get_page", "list_pages", "search_pages"]) {
+        const uri = widgetUri(tools.find((t) => t.name === name)?._meta);
+        check(uri === WIDGET_URI, `${name} _meta.ui.resourceUri is ${uri}, expected ${WIDGET_URI}`);
+      }
+      return WAVE2_TOOLS.join(", ");
+    },
+  },
+  {
+    name: "raw page injects the bridge script",
+    async run(ctx) {
+      const { status, body } = await rawText(ctx, "?preview=1");
+      check(status === 200, `GET /raw → ${status}`);
+      const tag = /<script src="([^"]*\/bridge\.js)"><\/script>/i.exec(body);
+      check(tag, `no <script src=".../bridge.js"> in the raw page: …${body.slice(-300)}`);
+      const closing = body.toLowerCase().lastIndexOf("</body");
+      check(closing === -1 || tag.index < closing, "bridge script is not before </body>");
+      return tag[1];
+    },
+  },
+  {
+    name: "views are counted, previews are not",
+    async run(ctx) {
+      const before = await viewCount(ctx);
+      const { status } = await rawText(ctx);
+      check(status === 200, `GET /raw → ${status}`);
+      await sleep(1500);
+      const afterView = await viewCount(ctx);
+      check(afterView >= before + 1 && afterView >= 1, `viewCount ${before} → ${afterView} after GET /raw, expected +1`);
+      const preview = await rawText(ctx, "?preview=1");
+      check(preview.status === 200, `GET /raw?preview=1 → ${preview.status}`);
+      await sleep(1500);
+      const afterPreview = await viewCount(ctx);
+      check(afterPreview === afterView, `viewCount ${afterView} → ${afterPreview} after GET /raw?preview=1, expected unchanged`);
+      return `viewCount ${before} → ${afterView}, preview kept ${afterPreview}`;
+    },
+  },
+  {
+    name: "republish, versions, ?v=1 and rollback",
+    async run(ctx) {
+      const page = need(ctx.page, "published page");
+      const mcp = need(ctx.mcp, "MCP session");
+      ctx.v2Word = `zebra${Date.now()}`;
+      const republish = await mcp.callTool("publish_page", {
+        slug: page.slug,
+        title: page.title,
+        format: "markdown",
+        content: `# ${page.title}\n\nSecond version with the word ${ctx.v2Word}.`,
+      });
+      const v2 = republish.structuredContent?.page as Obj | undefined;
+      check(v2?.slug === page.slug && v2?.version === 2, `republish should give ${page.slug} v2: ${shape(republish.structuredContent)}`);
+
+      const versionsResult = await mcp.callTool("list_versions", { slug: page.slug });
+      const versions = firstArray(versionsResult.structuredContent, "versions") ?? [];
+      check(versions.length === 2, `list_versions should return 2 versions: ${shape(versionsResult.structuredContent)}`);
+      check(versions[0].version === 2 && versions[1].version === 1, `list_versions is not newest first: ${shape(versions)}`);
+      check(versions[0].current === true && versions[1].current !== true, `current should be v2 only: ${shape(versions)}`);
+
+      const current = await rawText(ctx);
+      check(current.body.includes(ctx.v2Word), "GET /raw does not serve v2 after republish");
+      const old = await rawText(ctx, "?v=1");
+      check(old.status === 200 && old.body.includes(V1_SENTENCE) && !old.body.includes(ctx.v2Word), `GET /raw?v=1 → ${old.status}, not the v1 content`);
+      const bad = await rawText(ctx, "?v=abc");
+      check(bad.status === 400, `GET /raw?v=abc → ${bad.status}, expected 400`);
+      const missing = await rawText(ctx, "?v=99");
+      check(missing.status === 404, `GET /raw?v=99 → ${missing.status}, expected 404`);
+
+      const rollback = await mcp.callTool("rollback_page", { slug: page.slug, version: 1 });
+      const v3 = (rollback.structuredContent?.page ?? rollback.structuredContent) as Obj | undefined;
+      check(v3?.version === 3, `rollback_page to v1 should create v3: ${shape(rollback.structuredContent)}`);
+      const rolled = await rawText(ctx);
+      check(rolled.body.includes(V1_SENTENCE) && !rolled.body.includes(ctx.v2Word), "GET /raw does not serve the v1 content after rollback");
+      return "v1 → v2 → rollback → v3";
+    },
+  },
+  {
+    name: "search_pages finds the page",
+    async run(ctx) {
+      const page = need(ctx.page, "published page");
+      // The title is `e2e <timestamp>`; the v2 word left the content with the rollback.
+      const query = page.title.split(" ").pop() as string;
+      const result = await need(ctx.mcp, "MCP session").callTool("search_pages", { query });
+      check(JSON.stringify(result.structuredContent ?? {}).includes(page.slug), `search_pages "${query}" lacks ${page.slug}: ${shape(result.structuredContent)}`);
+      return `query "${query}"`;
+    },
+  },
+  {
+    name: "feedback: a reader comment shows up for the agent",
+    async run(ctx) {
+      const user = need(ctx.user, "signed-in user");
+      const { page, sc } = await getPageSc(ctx);
+      check(typeof page.id === "string", `get_page page.id missing: ${shape(page)}`);
+      ctx.pageId = page.id;
+      ctx.commentCountBefore = await commentCount(ctx);
+      check(Array.isArray(sc.openComments), `get_page structuredContent.openComments is not an array: ${shape(sc)}`);
+
+      const { data, error } = await user.supabase
+        .from("comments")
+        .insert({ page_id: page.id, body: "e2e: please clarify this passage", author_name: "e2e", anchor: ANCHOR, version: page.version })
+        .select("id")
+        .single();
+      check(!error && data, `insert comment failed: ${error?.code} ${error?.message}`);
+      ctx.commentId = data.id as string;
+
+      const after = await getPageSc(ctx);
+      const open = after.sc.openComments;
+      check(Array.isArray(open) && open.some((c) => isObj(c) && c.id === ctx.commentId), `get_page openComments lacks the comment: ${shape(open)}`);
+      const count = after.page.commentCount as number;
+      check(count >= 1 && count === ctx.commentCountBefore + 1, `commentCount ${ctx.commentCountBefore} → ${count}, expected +1`);
+
+      const { result, item } = await openFeedback(ctx);
+      check(item, `list_open_feedback lacks the comment: ${shape(result.structuredContent)}`);
+      const anchor = item.anchor as Obj | undefined;
+      const quote = anchor?.exact ?? item.quote;
+      check(quote === ANCHOR.exact, `list_open_feedback item has no quote "${ANCHOR.exact}": ${shape(item)}`);
+      return `comment ${ctx.commentId}`;
+    },
+  },
+  {
+    name: "feedback: reply_to_comment posts an agent reply",
+    async run(ctx) {
+      const commentId = need(ctx.commentId, "comment id");
+      const result = await need(ctx.mcp, "MCP session").callTool("reply_to_comment", { comment_id: commentId, body: "e2e: clarified in the next version" });
+      const reply = findObject(result.structuredContent, (o) => field(o, "parentId", "parent_id") === commentId);
+      check(reply, `reply_to_comment structuredContent has no reply with parentId ${commentId}: ${shape(result.structuredContent)}`);
+      check(reply.source === "agent", `reply source is ${reply.source}, expected agent`);
+
+      const { result: feedback, item } = await openFeedback(ctx);
+      check(item, `list_open_feedback lost the comment after the reply: ${shape(feedback.structuredContent)}`);
+      check(Array.isArray(item.replies) && item.replies.length === 1, `list_open_feedback item should have 1 reply: ${shape(item)}`);
+
+      const count = await commentCount(ctx);
+      check(count === need(ctx.commentCountBefore, "count") + 1, `commentCount changed to ${count} after a reply (replies must not count)`);
+      return `reply ${reply.id}`;
+    },
+  },
+  {
+    name: "feedback: resolve_comment closes it",
+    async run(ctx) {
+      const commentId = need(ctx.commentId, "comment id");
+      const result = await need(ctx.mcp, "MCP session").callTool("resolve_comment", { comment_id: commentId });
+      const page = result.structuredContent?.page as Obj | undefined;
+      const before = need(ctx.commentCountBefore, "count");
+      check(typeof page?.commentCount === "number", `resolve_comment structuredContent.page.commentCount missing: ${shape(result.structuredContent)}`);
+      check(page.commentCount === before, `resolve_comment page.commentCount is ${page.commentCount}, expected ${before}`);
+
+      const { result: feedback, item } = await openFeedback(ctx);
+      check(!item, `list_open_feedback still lists the resolved comment: ${shape(feedback.structuredContent)}`);
+      return `commentCount back to ${page.commentCount}`;
     },
   },
 ];
