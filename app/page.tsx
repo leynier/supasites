@@ -1,23 +1,24 @@
 import { Features } from "@/components/landing/features";
+import { FinalCta } from "@/components/landing/final-cta";
 import { Hero } from "@/components/landing/hero";
+import { ReviewLoop } from "@/components/landing/review-loop";
+import { SupabaseStack } from "@/components/landing/supabase-stack";
+
+const SITE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL || "https://supasites.vercel.app"
+).replace(/\/+$/, "");
+
+const MCP_URL = `${SITE_URL}/mcp`;
+const GITHUB_URL = "https://github.com/leynier/supasites";
 
 export default function Home() {
   return (
-    <main className="flex min-h-[calc(100svh-3.5rem)] w-full flex-col">
-      <Hero />
+    <main className="flex min-h-[calc(100svh-3.5rem)] w-full flex-col overflow-x-clip">
+      <Hero mcpUrl={MCP_URL} githubUrl={GITHUB_URL} />
+      <ReviewLoop />
       <Features />
-      <p className="mt-auto px-4 pb-10 text-center text-xs text-muted-foreground">
-        Built on{" "}
-        <a
-          href="https://supabase.com"
-          target="_blank"
-          rel="noreferrer"
-          className="font-medium text-foreground hover:underline"
-        >
-          Supabase
-        </a>
-        : Auth, Postgres, Storage and Realtime.
-      </p>
+      <SupabaseStack githubUrl={GITHUB_URL} />
+      <FinalCta mcpUrl={MCP_URL} githubUrl={GITHUB_URL} />
     </main>
   );
 }
