@@ -1,3 +1,4 @@
+import { DemoVideo } from "@/components/landing/demo-video";
 import { Features } from "@/components/landing/features";
 import { FinalCta } from "@/components/landing/final-cta";
 import { Hero } from "@/components/landing/hero";
@@ -15,6 +16,7 @@ export default function Home() {
   return (
     <main className="flex min-h-[calc(100svh-3.5rem)] w-full flex-col overflow-x-clip">
       <Hero mcpUrl={MCP_URL} githubUrl={GITHUB_URL} />
+      <DemoVideo />
       <ReviewLoop />
       <Features />
       <SupabaseStack githubUrl={GITHUB_URL} />
