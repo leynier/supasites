@@ -1,11 +1,26 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
-import { FileText, MessageSquare, Plug } from "lucide-react";
+import {
+  Eye,
+  FileText,
+  History,
+  MessageSquare,
+  Plug,
+  SearchX,
+  type LucideIcon,
+} from "lucide-react";
 
 import { CopyLink } from "@/components/dashboard/copy-link";
 import { DeletePageButton } from "@/components/dashboard/delete-page-button";
-import { formatAbsolute, formatRelative } from "@/components/dashboard/format";
+import {
+  formatAbsolute,
+  formatCount,
+  formatRelative,
+  plural,
+} from "@/components/dashboard/format";
 import type { DashboardPage } from "@/components/dashboard/types";
 import { VisibilitySelect } from "@/components/dashboard/visibility-select";
+import { ShareDialog } from "@/components/share/share-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,15 +32,37 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
+const MATCH_RE = /«([^»]*)»/g;
+
 export function PageList({
   pages,
   now,
+  query = "",
 }: {
   pages: DashboardPage[];
   now: number;
+  /** The search, when the list holds search results (ranked). */
+  query?: string;
 }) {
-  if (pages.length === 0) return <EmptyPages />;
+  if (query) {
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {pages.length === 1 ? "1 result" : `${pages.length} results`} for{" "}
+          <span className="break-words font-medium text-foreground">
+            &ldquo;{query}&rdquo;
+          </span>
+        </p>
+        {pages.length === 0 ? <NoResults query={query} /> : <Cards pages={pages} now={now} />}
+      </div>
+    );
+  }
 
+  if (pages.length === 0) return <EmptyPages />;
+  return <Cards pages={pages} now={now} />;
+}
+
+function Cards({ pages, now }: { pages: DashboardPage[]; now: number }) {
   return (
     <ul className="flex flex-col gap-3">
       {pages.map((page) => (
@@ -39,10 +76,6 @@ export function PageList({
 
 function PageCard({ page, now }: { page: DashboardPage; now: number }) {
   const title = page.title || "Untitled page";
-  const comments =
-    page.commentCount === 1
-      ? "1 open comment"
-      : `${page.commentCount} open comments`;
 
   return (
     <Card>
@@ -66,12 +99,15 @@ function PageCard({ page, now }: { page: DashboardPage; now: number }) {
               {formatRelative(page.updatedAt, now)}
             </time>
           </span>
-          <span className="inline-flex items-center gap-1" title={comments}>
-            <MessageSquare className="size-3.5" aria-hidden />
-            <span className="sr-only">{comments}</span>
-            <span aria-hidden>{page.commentCount}</span>
-          </span>
+          <Stat icon={Eye} count={page.viewCount} noun="view" />
+          <Stat icon={History} count={page.versionCount} noun="version" />
+          <Stat
+            icon={MessageSquare}
+            count={page.commentCount}
+            noun="open comment"
+          />
         </CardDescription>
+        {page.snippet ? <Snippet text={page.snippet} /> : null}
       </CardHeader>
       <CardContent className="p-4 pt-0 sm:px-5">
         <CopyLink slug={page.slug} />
@@ -82,7 +118,84 @@ function PageCard({ page, now }: { page: DashboardPage; now: number }) {
           slug={page.slug}
           visibility={page.visibility}
         />
-        <DeletePageButton slug={page.slug} title={title} />
+        <div className="flex items-center gap-1">
+          <ShareDialog
+            slug={page.slug}
+            title={title}
+            visibility={page.visibility}
+            isOwner
+          />
+          <DeletePageButton slug={page.slug} title={title} />
+        </div>
+      </CardFooter>
+    </Card>
+  );
+}
+
+function Stat({
+  icon: Icon,
+  count,
+  noun,
+}: {
+  icon: LucideIcon;
+  count: number;
+  noun: string;
+}) {
+  const label = plural(count, noun);
+  return (
+    <span className="inline-flex items-center gap-1" title={label}>
+      <Icon className="size-3.5" aria-hidden />
+      <span className="sr-only">{label}</span>
+      <span aria-hidden>{formatCount(count)}</span>
+    </span>
+  );
+}
+
+/** The matched passage from `search_pages`, with matches between « and ». */
+function Snippet({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(MATCH_RE)) {
+    const start = match.index ?? 0;
+    if (start > last) parts.push(text.slice(last, start));
+    parts.push(
+      <mark
+        key={start}
+        className="rounded-sm bg-primary/15 px-0.5 text-foreground"
+      >
+        {match[1]}
+      </mark>,
+    );
+    last = start + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+
+  return (
+    <p className="line-clamp-2 break-words text-sm text-muted-foreground">
+      &hellip;{parts}&hellip;
+    </p>
+  );
+}
+
+function NoResults({ query }: { query: string }) {
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex size-10 items-center justify-center rounded-full bg-muted">
+          <SearchX className="size-5 text-muted-foreground" aria-hidden />
+        </div>
+        <CardTitle className="break-words pt-2">
+          No pages match &ldquo;{query}&rdquo;
+        </CardTitle>
+        <CardDescription className="max-w-prose">
+          Search looks for whole words in the titles and text of your pages.
+          Try fewer or different words.
+        </CardDescription>
+      </CardHeader>
+      <CardFooter>
+        <Button asChild variant="outline">
+          <Link href="/dashboard">Clear search</Link>
+        </Button>
       </CardFooter>
     </Card>
   );

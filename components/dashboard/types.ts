@@ -9,6 +9,9 @@ export function isVisibility(value: unknown): value is Visibility {
   );
 }
 
+/** Longest search the dashboard sends to `search_pages`. */
+export const MAX_QUERY_LENGTH = 200;
+
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
 export type DashboardPage = {
@@ -19,7 +22,12 @@ export type DashboardPage = {
   visibility: Visibility;
   version: number;
   updatedAt: string;
+  /** Open top-level comments: replies and resolved comments do not count. */
   commentCount: number;
+  viewCount: number;
+  versionCount: number;
+  /** Search results only: matched passage, matches wrapped in « and ». */
+  snippet?: string;
 };
 
 export type ConnectedApp = {

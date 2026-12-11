@@ -22,7 +22,8 @@ function PageCardSkeleton() {
 export function DashboardSkeleton() {
   return (
     <div className="flex flex-col gap-10" aria-busy="true" aria-label="Loading your pages">
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-9 w-full" />
         <PageCardSkeleton />
         <PageCardSkeleton />
         <PageCardSkeleton />

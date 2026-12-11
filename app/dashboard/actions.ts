@@ -63,6 +63,7 @@ export async function setVisibilityAction(
   if (!data || data.length === 0) return fail("That page does not exist.");
 
   revalidatePath("/dashboard");
+  revalidatePath(`/p/${slug}`);
   return { ok: true };
 }
 

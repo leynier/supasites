@@ -1,20 +1,11 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { toast } from "sonner";
 
+import { useOrigin } from "@/components/share/use-origin";
 import { Button } from "@/components/ui/button";
-
-const noopSubscribe = () => () => {};
-
-function useOrigin() {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => window.location.origin,
-    () => "",
-  );
-}
 
 export function CopyLink({ slug }: { slug: string }) {
   const origin = useOrigin();
