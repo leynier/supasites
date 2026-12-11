@@ -1,6 +1,6 @@
 "use client";
-// STUB from the orchestrator: subagent 2 (notifications) replaces this file. Keep the export and props.
-import type { PageUpdatedPayload } from "./use-page-channel";
+import { useEffect, useRef } from "react";
+import { subscribePageUpdated, type PageUpdatedPayload } from "./use-page-channel";
 
 export type LiveReloadProps = {
   slug: string;
@@ -8,6 +8,22 @@ export type LiveReloadProps = {
   onUpdate: (version: number, reason: PageUpdatedPayload["reason"]) => void;
 };
 
-export function LiveReload(_props: LiveReloadProps) {
+/** PresenceAvatars owns the channel; this listener never creates another one. */
+export function LiveReload({ slug, onUpdate }: LiveReloadProps) {
+  const callback = useRef(onUpdate);
+
+  useEffect(() => {
+    callback.current = onUpdate;
+  }, [onUpdate]);
+
+  useEffect(
+    () => subscribePageUpdated(slug, ({ version, reason }) => {
+      if (Number.isSafeInteger(version) && version > 0) {
+        callback.current(version, reason);
+      }
+    }),
+    [slug],
+  );
+
   return null;
 }
