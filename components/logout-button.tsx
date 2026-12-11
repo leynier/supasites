@@ -1,17 +1,40 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
-import { useRouter } from "next/navigation";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
-export function LogoutButton() {
+function useSignOut() {
   const router = useRouter();
 
-  const logout = async () => {
+  return async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
-    router.push("/auth/login");
+    router.push("/");
+    router.refresh();
   };
+}
 
-  return <Button onClick={logout}>Logout</Button>;
+export function LogoutButton({ className }: { className?: string }) {
+  const signOut = useSignOut();
+
+  return (
+    <Button variant="outline" size="sm" className={className} onClick={signOut}>
+      <LogOut />
+      Sign out
+    </Button>
+  );
+}
+
+export function SignOutMenuItem() {
+  const signOut = useSignOut();
+
+  return (
+    <DropdownMenuItem onSelect={() => void signOut()}>
+      <LogOut />
+      Sign out
+    </DropdownMenuItem>
+  );
 }
