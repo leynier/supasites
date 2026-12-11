@@ -115,6 +115,8 @@ export type Database = {
         Row: {
           content_text: string | null
           created_at: string
+          embedding: string | null
+          expires_at: string | null
           format: string
           fts: unknown
           id: string
@@ -131,6 +133,8 @@ export type Database = {
         Insert: {
           content_text?: string | null
           created_at?: string
+          embedding?: string | null
+          expires_at?: string | null
           format: string
           fts?: never
           id?: string
@@ -146,6 +150,8 @@ export type Database = {
         Update: {
           content_text?: string | null
           created_at?: string
+          embedding?: string | null
+          expires_at?: string | null
           format?: string
           fts?: never
           id?: string
@@ -187,7 +193,25 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      match_pages: {
+        Args: { match_count?: number; query_embedding: string }
+        Returns: {
+          id: string
+          similarity: number
+          slug: string
+          title: string
+        }[]
+      }
       record_view: { Args: { p_slug: string }; Returns: undefined }
+      related_pages: {
+        Args: { match_count?: number; p_slug: string }
+        Returns: {
+          id: string
+          similarity: number
+          slug: string
+          title: string
+        }[]
+      }
       search_pages: {
         Args: { match_limit?: number; q: string }
         Returns: {

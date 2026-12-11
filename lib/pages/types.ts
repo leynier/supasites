@@ -26,6 +26,8 @@ export type PageSummary = {
   commentCount: number;
   viewCount: number;
   updatedAt: string;
+  /** Wave 4: when the page is deleted automatically (null or absent = never). */
+  expiresAt?: string | null;
 };
 
 /** A page plus the fields that only matter to its owner and the viewer. */
@@ -83,6 +85,8 @@ export type PublishInput = {
   visibility?: PageVisibility;
   /** One of the caller's slugs: publish a new version of that page. */
   slug?: string;
+  /** Wave 4: delete the page automatically after this many days (1 to 365). */
+  expiresInDays?: number;
 };
 
 export type PublishResult = PageSummary & { created: boolean };
@@ -151,3 +155,31 @@ export type FeedbackItem = Comment & {
 //   publishPage also inserts a page_versions row and sets content_text (plain text: tags stripped for HTML, Markdown as text).
 //   commentCount counts open top-level comments only (resolved = false and parent_id is null).
 //   viewCount comes from pages.view_count; listComments returns the new Comment fields.
+
+// ---------------------------------------------------------------------------
+// Wave 4
+// ---------------------------------------------------------------------------
+
+/** `text` = full-text (fts), `semantic` = embeddings (match_pages), `hybrid` = reciprocal rank fusion of both. */
+export type SearchMode = "text" | "semantic" | "hybrid";
+
+export type RelatedPage = {
+  id: string;
+  slug: string;
+  title: string;
+  /** `<origin>/p/<slug>` */
+  url: string;
+  /** Cosine similarity, 0..1. */
+  similarity: number;
+};
+
+// Wave 4 signatures:
+//
+// lib/pages/embed.ts
+//   embedPage(supabase: Supabase, pageId: string, text: string): Promise<void>   // calls the `embed` Edge Function with the caller's client and stores pages.embedding; never throws (logs)
+// lib/pages/search.ts
+//   searchPages(supabase: Supabase, query: string, opts?: { limit?: number; mode?: SearchMode } & OriginOption): Promise<SearchResult[]>  // default mode `hybrid`
+// lib/pages/related.ts
+//   relatedPages(supabase: Supabase, slug: string, limit?: number, opts?: OriginOption): Promise<RelatedPage[]>
+// lib/pages/expiry.ts
+//   expiresAtFrom(days: number | undefined): string | null   // validates 1..365, PagesError('invalid') otherwise
