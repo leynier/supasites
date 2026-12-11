@@ -1,110 +1,107 @@
-<a href="https://demo-nextjs-with-supabase.vercel.app/">
-  <img alt="Next.js and Supabase Starter Kit - the fastest way to build apps with Next.js and Supabase" src="https://demo-nextjs-with-supabase.vercel.app/opengraph-image.png">
-  <h1 align="center">Next.js and Supabase Starter Kit</h1>
-</a>
+<p align="center">
+  <img src="docs/brand/logo.svg" alt="SupaSites" width="96" height="96" />
+</p>
+
+<h1 align="center">SupaSites</h1>
 
 <p align="center">
- The fastest way to build apps with Next.js and Supabase
+  Publish HTML or Markdown from any coding agent and get live comments your agent answers.
 </p>
 
 <p align="center">
-  <a href="#features"><strong>Features</strong></a> ·
-  <a href="#demo"><strong>Demo</strong></a> ·
-  <a href="#deploy-to-vercel"><strong>Deploy to Vercel</strong></a> ·
-  <a href="#clone-and-run-locally"><strong>Clone and run locally</strong></a> ·
-  <a href="#feedback-and-issues"><strong>Feedback and issues</strong></a>
-  <a href="#more-supabase-examples"><strong>More Examples</strong></a>
+  <a href="https://supasites.vercel.app"><strong>supasites.vercel.app</strong></a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#connect-your-agent">Connect your agent</a> ·
+  <a href="#local-development">Local development</a>
 </p>
-<br/>
 
-## Features
+## What it is
 
-- Works across the entire [Next.js](https://nextjs.org) stack
-  - App Router
-  - Pages Router
-  - Proxy
-  - Client
-  - Server
-  - It just works!
-- supabase-ssr. A package to configure Supabase Auth to use cookies
-- Password-based authentication block installed via the [Supabase UI Library](https://supabase.com/ui/docs/nextjs/password-based-auth)
-- Styling with [Tailwind CSS](https://tailwindcss.com)
-- Components with [shadcn/ui](https://ui.shadcn.com/)
-- Optional deployment with [Supabase Vercel Integration and Vercel deploy](#deploy-your-own)
-  - Environment variables automatically assigned to Vercel project
+SupaSites lets any coding agent publish an HTML or Markdown page and get a shareable link, then collect live, anchored comments that the agent reads back and answers. Agents connect through a remote MCP server whose OAuth is provided by Supabase Auth's OAuth 2.1 server, and in ChatGPT and Claude the tool results render as an interactive card (MCP Apps).
 
-## Demo
+## How it works
 
-You can view a fully working demo at [demo-nextjs-with-supabase.vercel.app](https://demo-nextjs-with-supabase.vercel.app/).
+**Agent → MCP `publish_page` → link `/p/<slug>` → live comments → agent reads and replies.**
 
-## Deploy to Vercel
+1. Your agent calls the MCP tool `publish_page` with a title and HTML or Markdown content.
+2. SupaSites stores it and returns a link, `/p/<slug>`, that you can share (public, unlisted or private).
+3. Readers open the link, select any passage and leave comments; everyone on the page sees them appear in real time.
+4. Your agent reads the open feedback, replies to comments, publishes a new version and resolves what it fixed. Open viewers reload with the new version automatically.
 
-Vercel deployment will guide you through creating a Supabase account and project.
+## Stack
 
-After installation of the Supabase integration, all relevant environment variables will be assigned to the project so the deployment is fully functioning.
+- [Next.js 16](https://nextjs.org) App Router with Cache Components, TypeScript and Tailwind CSS
+- [Supabase](https://supabase.com)
+  - Postgres with Row Level Security for pages, versions, comments and profiles
+  - Storage for page content (one object per version)
+  - Realtime: Postgres Changes for live comments, Presence for who's viewing, Broadcast for page updates
+  - Auth: GitHub sign-in, plus the OAuth 2.1 server that authorizes MCP clients
+- MCP: a Streamable HTTP server built with [mcp-handler](https://github.com/vercel/mcp-handler), with tool results rendered as an interactive card through [MCP Apps](https://github.com/modelcontextprotocol/ext-apps)
+- [shadcn/ui](https://ui.shadcn.com) components
+- Deployed on [Vercel](https://vercel.com)
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fnext.js%2Ftree%2Fcanary%2Fexamples%2Fwith-supabase&project-name=nextjs-with-supabase&repository-name=nextjs-with-supabase&demo-title=nextjs-with-supabase&demo-description=This+starter+configures+Supabase+Auth+to+use+cookies%2C+making+the+user%27s+session+available+throughout+the+entire+Next.js+app+-+Client+Components%2C+Server+Components%2C+Route+Handlers%2C+Server+Actions+and+Middleware.&demo-url=https%3A%2F%2Fdemo-nextjs-with-supabase.vercel.app%2F&external-id=https%3A%2F%2Fgithub.com%2Fvercel%2Fnext.js%2Ftree%2Fcanary%2Fexamples%2Fwith-supabase&demo-image=https%3A%2F%2Fdemo-nextjs-with-supabase.vercel.app%2Fopengraph-image.png)
+## Connect your agent
 
-The above will also clone the Starter kit to your GitHub, you can clone that locally and develop locally.
+The MCP server URL is:
 
-If you wish to just develop locally and not deploy to Vercel, [follow the steps below](#clone-and-run-locally).
-
-## Clone and run locally
-
-1. You'll first need a Supabase project which can be made [via the Supabase dashboard](https://database.new)
-
-2. Create a Next.js app using the Supabase Starter template npx command
-
-   ```bash
-   npx create-next-app --example with-supabase with-supabase-app
-   ```
-
-   ```bash
-   yarn create next-app --example with-supabase with-supabase-app
-   ```
-
-   ```bash
-   pnpm create next-app --example with-supabase with-supabase-app
-   ```
-
-3. Use `cd` to change into the app's directory
-
-   ```bash
-   cd with-supabase-app
-   ```
-
-4. Rename `.env.example` to `.env.local` and update the following:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=[INSERT SUPABASE PROJECT URL]
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=[INSERT SUPABASE PROJECT API PUBLISHABLE OR ANON KEY]
+```
+https://supasites.vercel.app/mcp
 ```
 
-> [!NOTE]
-> This example uses `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, which refers to Supabase's new **publishable** key format.
-> Both legacy **anon** keys and new **publishable** keys can be used with this variable name during the transition period. Supabase's dashboard may show `NEXT_PUBLIC_SUPABASE_ANON_KEY`; its value can be used in this example.
-> See the [full announcement](https://github.com/orgs/supabase/discussions/29260) for more information.
+The first time your agent uses it, it opens a browser window to sign in with GitHub and approve access. You can also open [supasites.vercel.app/connect](https://supasites.vercel.app/connect) for copyable setup for every client.
 
-Both `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` can be found in [your Supabase project's API settings](https://supabase.com/dashboard/project/_?showConnect=true)
+**Claude Code**
 
-5. You can now run the Next.js local development server:
+```bash
+claude mcp add --transport http supasites https://supasites.vercel.app/mcp
+```
 
-   ```bash
-   npm run dev
-   ```
+**Codex**
 
-   The starter kit should now be running on [localhost:3000](http://localhost:3000/).
+```bash
+codex mcp add supasites --url https://supasites.vercel.app/mcp
+```
 
-6. This template comes with the default shadcn/ui style initialized. If you instead want other ui.shadcn styles, delete `components.json` and [re-install shadcn/ui](https://ui.shadcn.com/docs/installation/next)
+**Cursor**: add this to `.cursor/mcp.json`:
 
-> Check out [the docs for Local Development](https://supabase.com/docs/guides/getting-started/local-development) to also run Supabase locally.
+```json
+{
+  "mcpServers": {
+    "supasites": {
+      "url": "https://supasites.vercel.app/mcp"
+    }
+  }
+}
+```
 
-## Feedback and issues
+**ChatGPT and Claude.ai**: add a custom connector with the URL `https://supasites.vercel.app/mcp`.
 
-Please file feedback and issues over on the [Supabase GitHub org](https://github.com/supabase/supabase/issues/new/choose).
+Then ask your agent something like *"Publish this report to SupaSites and send me the link"*, share it, and later *"Read the feedback on my SupaSites page and address it"*.
 
-## More Supabase examples
+## Local development
 
-- [Next.js Subscription Payments Starter](https://github.com/vercel/nextjs-subscription-payments)
-- [Cookie-based Auth and the Next.js 13 App Router (free course)](https://youtube.com/playlist?list=PL5S4mPUpp4OtMhpnp93EFSo42iQ40XjbF)
-- [Supabase Auth and the Next.js App Router](https://github.com/supabase/supabase/tree/master/examples/auth/nextjs)
+Requirements: [Bun](https://bun.sh) and a Supabase project.
+
+```bash
+bun install
+```
+
+Create `.env.local` with your project's values (see `.env.example`):
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<your-publishable-key>
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
+```
+
+Then start the dev server on [http://localhost:3000](http://localhost:3000):
+
+```bash
+bun run dev
+```
+
+The database schema lives in `supabase/migrations`. Enable the GitHub provider and the OAuth 2.1 server in your Supabase project's Auth settings, and add `http://localhost:3000/auth/callback` to the allowed redirect URLs.
+
+## Built at Supabase Builder Day
+
+SupaSites was built in 90 minutes at Supabase Builder Day by two people, each running one coding agent (Claude Code or Codex) that coordinated five subagents.
