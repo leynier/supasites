@@ -1,4 +1,12 @@
-import type { PageFormat, PagesErrorCode, Supabase } from "./types";
+import type {
+  OriginOption,
+  PageFormat,
+  PageRow,
+  PageSummary,
+  PageVisibility,
+  PagesErrorCode,
+  Supabase,
+} from "./types";
 
 /** Thrown by every lib/pages function; `message` is short and safe to show to users. */
 export class PagesError extends Error {
@@ -152,3 +160,66 @@ export async function requireUserId(supabase: Supabase): Promise<string> {
 }
 
 export const utf8Bytes = (text: string) => new TextEncoder().encode(text);
+
+// ---------------------------------------------------------------------------
+// Page rows shared by index.ts, publish.ts and versions.ts
+// ---------------------------------------------------------------------------
+
+export const PAGE_COLUMNS =
+  "id, owner_id, slug, title, format, visibility, version, size_bytes, view_count, created_at, updated_at";
+/**
+ * Page columns plus the number of open top-level comments; filter the embed with
+ * `.eq("comments.resolved", false).is("comments.parent_id", null)`.
+ */
+export const PAGE_WITH_COUNT = `${PAGE_COLUMNS}, comments(count)`;
+
+export type PageFields = Pick<
+  PageRow,
+  | "id" | "owner_id" | "slug" | "title" | "format" | "visibility" | "version" | "size_bytes" | "view_count"
+  | "created_at" | "updated_at"
+>;
+
+export const originOf = (opts?: OriginOption) => siteOrigin(opts?.origin);
+
+export function toSummary(row: PageFields, commentCount: number, origin: string): PageSummary {
+  return {
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    format: row.format as PageFormat,
+    visibility: row.visibility as PageVisibility,
+    version: row.version,
+    url: `${origin}/p/${row.slug}`,
+    commentCount,
+    viewCount: row.view_count ?? 0,
+    updatedAt: row.updated_at,
+  };
+}
+
+export const embeddedCount = (comments: { count: number }[] | null | undefined) => comments?.[0]?.count ?? 0;
+
+/** Open top-level comments of one page (resolved = false and parent_id is null). */
+export async function countOpenComments(supabase: Supabase, pageId: string): Promise<number> {
+  const { count, error } = await supabase
+    .from("comments")
+    .select("id", { count: "exact", head: true })
+    .eq("page_id", pageId)
+    .eq("resolved", false)
+    .is("parent_id", null);
+  if (error) throw toPagesError("count comments", error);
+  return count ?? 0;
+}
+
+/** One of the caller's own pages by slug, or not_found. */
+export async function getOwnPage(supabase: Supabase, uid: string, slug: string): Promise<PageFields> {
+  if (!isSlug(slug)) throw new PagesError("not_found", "Page not found.");
+  const { data, error } = await supabase
+    .from("pages")
+    .select(PAGE_COLUMNS)
+    .eq("slug", slug)
+    .eq("owner_id", uid)
+    .maybeSingle();
+  if (error) throw toPagesError("get own page", error);
+  if (!data) throw new PagesError("not_found", "Page not found.");
+  return data;
+}

@@ -58,3 +58,61 @@ ${body}
 </html>
 `;
 }
+
+/** Upper bound of `pages.content_text` (search text), in UTF-16 code units. */
+export const MAX_CONTENT_TEXT_CHARS = 100_000;
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  laquo: "«",
+  raquo: "»",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+  middot: "·",
+  bull: "•",
+};
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
+    if (entity[0] === "#") {
+      const code = entity[1] === "x" || entity[1] === "X" ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return " ";
+      return String.fromCodePoint(code);
+    }
+    return NAMED_ENTITIES[entity.toLowerCase()] ?? match;
+  });
+}
+
+/** Plain text of an HTML fragment or document: no head, scripts, styles, comments or tags; entities decoded. */
+export function htmlToText(html: string): string {
+  const stripped = html
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/<(script|style|head|noscript|template|svg)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ")
+    .replace(/<[^>]*>/g, " ");
+  return decodeEntities(stripped).replace(/\s+/g, " ").trim();
+}
+
+/** Search text for `pages.content_text`: tags stripped (Markdown is rendered first), capped at 100,000 chars. */
+export function contentToText(content: string, format: "html" | "markdown"): string {
+  const html = format === "markdown" ? (marked.parse(content) as string) : content;
+  let text = htmlToText(html);
+  if (text.length > MAX_CONTENT_TEXT_CHARS) {
+    text = text.slice(0, MAX_CONTENT_TEXT_CHARS);
+    // Never leave a lone high surrogate at the cut.
+    if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1);
+  }
+  return text;
+}
