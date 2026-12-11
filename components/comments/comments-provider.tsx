@@ -6,12 +6,28 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { createClient } from "@/lib/supabase/client";
 
-import { byCreatedAt, type CurrentUser, type PageComment } from "./types";
+import type { ThreadFilterValue } from "./thread";
+import {
+  byCreatedAt,
+  type Anchor,
+  type CurrentUser,
+  type PageComment,
+} from "./types";
+
+/** Messages the viewer sends to the bridge inside the iframe (AGENTS.md). */
+export type BridgeMessage =
+  | { type: "supasites:highlight"; anchors: (Anchor & { id: string })[] }
+  | { type: "supasites:focus"; id: string };
 
 type CommentsContextValue = {
   pageId: string;
@@ -19,12 +35,31 @@ type CommentsContextValue = {
   pageOwnerId: string;
   currentUser: CurrentUser | null;
   comments: PageComment[];
+  /** Open top-level comments (replies and resolved ones are not counted). */
   openCount: number;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
   togglePanel: () => void;
   upsertComment: (comment: PageComment) => void;
   removeComment: (id: string) => void;
+  /** The page's current version. */
+  latestVersion: number;
+  /** The older version shown in the iframe, or null for the latest. */
+  selectedVersion: number | null;
+  /** The passage selected in the iframe that the next comment anchors to. */
+  pendingAnchor: Anchor | null;
+  setPendingAnchor: Dispatch<SetStateAction<Anchor | null>>;
+  filter: ThreadFilterValue;
+  setFilter: Dispatch<SetStateAction<ThreadFilterValue>>;
+  /** The thread (top-level comment id) the reader last picked. */
+  activeId: string | null;
+  /** A thread was clicked in the panel: mark it active and focus its passage. */
+  selectThread: (comment: PageComment) => void;
+  /** A highlight was clicked in the iframe: open the panel and show the thread. */
+  revealThread: (id: string) => void;
+  frameRef: RefObject<HTMLIFrameElement | null>;
+  composerRef: RefObject<HTMLTextAreaElement | null>;
+  postToFrame: (message: BridgeMessage) => void;
 };
 
 const CommentsContext = createContext<CommentsContextValue | null>(null);
@@ -43,8 +78,18 @@ type CommentsProviderProps = {
   pageOwnerId: string;
   initialComments: PageComment[];
   currentUser: CurrentUser | null;
+  latestVersion: number;
+  selectedVersion: number | null;
   children: React.ReactNode;
 };
+
+const MAX_REPLY_DEPTH = 32;
+
+function isHidden(comment: PageComment, filter: ThreadFilterValue) {
+  if (filter === "open") return comment.resolved;
+  if (filter === "resolved") return !comment.resolved;
+  return false;
+}
 
 export function CommentsProvider({
   pageId,
@@ -52,10 +97,17 @@ export function CommentsProvider({
   pageOwnerId,
   initialComments,
   currentUser,
+  latestVersion,
+  selectedVersion,
   children,
 }: CommentsProviderProps) {
   const [comments, setComments] = useState(initialComments);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [pendingAnchor, setPendingAnchor] = useState<Anchor | null>(null);
+  const [filter, setFilter] = useState<ThreadFilterValue>("open");
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Merge by id so our own insert and its realtime echo never duplicate.
   const upsertComment = useCallback((comment: PageComment) => {
@@ -68,19 +120,69 @@ export function CommentsProvider({
     });
   }, []);
 
+  // Replies go with their parent (the database cascades the delete).
   const removeComment = useCallback((id: string) => {
     setComments((current) =>
-      current.some((c) => c.id === id)
-        ? current.filter((c) => c.id !== id)
+      current.some((c) => c.id === id || c.parent_id === id)
+        ? current.filter((c) => c.id !== id && c.parent_id !== id)
         : current,
     );
   }, []);
 
   const togglePanel = useCallback(() => setPanelOpen((open) => !open), []);
 
+  // The frame is sandboxed without allow-same-origin, so its origin is opaque.
+  const postToFrame = useCallback((message: BridgeMessage) => {
+    frameRef.current?.contentWindow?.postMessage(message, "*");
+  }, []);
+
+  // The top-level comment of a thread (replies to replies included).
+  const findRoot = useCallback(
+    (id: string) => {
+      let current = comments.find((c) => c.id === id);
+      for (let depth = 0; current && depth < MAX_REPLY_DEPTH; depth++) {
+        if (current.parent_id == null) return current;
+        const parentId = current.parent_id;
+        current = comments.find((c) => c.id === parentId);
+      }
+      return null;
+    },
+    [comments],
+  );
+
+  const selectThread = useCallback(
+    (comment: PageComment) => {
+      const root = findRoot(comment.id) ?? comment;
+      setActiveId(root.id);
+      if (root.anchor) postToFrame({ type: "supasites:focus", id: root.id });
+    },
+    [findRoot, postToFrame],
+  );
+
+  const revealThread = useCallback(
+    (id: string) => {
+      const root = findRoot(id);
+      if (!root) return;
+      // Commit now so the thread exists in the DOM before scrolling to it.
+      flushSync(() => {
+        setPanelOpen(true);
+        setActiveId(root.id);
+        if (isHidden(root, filter)) setFilter("all");
+      });
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      document.getElementById(`comment-${root.id}`)?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "nearest",
+      });
+    },
+    [findRoot, filter],
+  );
+
   useEffect(() => {
     const supabase = createClient();
-    const filter = `page_id=eq.${pageId}`;
+    const rowFilter = `page_id=eq.${pageId}`;
     // `page:<slug>` is reserved for presence/broadcast. A per-mount suffix
     // avoids reusing a channel that is still leaving (React Strict Mode).
     const topic = `comments:${pageId}:${Math.random().toString(36).slice(2, 10)}`;
@@ -89,12 +191,12 @@ export function CommentsProvider({
       .channel(topic)
       .on<PageComment>(
         "postgres_changes",
-        { event: "INSERT", schema: "public", table: "comments", filter },
+        { event: "INSERT", schema: "public", table: "comments", filter: rowFilter },
         (payload) => upsertComment(payload.new),
       )
       .on<PageComment>(
         "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "comments", filter },
+        { event: "UPDATE", schema: "public", table: "comments", filter: rowFilter },
         (payload) => upsertComment(payload.new),
       )
       // DELETE events cannot be filtered; drop the row only if we have it.
@@ -118,7 +220,11 @@ export function CommentsProvider({
   }, [pageId, upsertComment, removeComment]);
 
   const openCount = useMemo(
-    () => comments.reduce((count, c) => (c.resolved ? count : count + 1), 0),
+    () =>
+      comments.reduce(
+        (count, c) => (c.parent_id == null && !c.resolved ? count + 1 : count),
+        0,
+      ),
     [comments],
   );
 
@@ -135,6 +241,18 @@ export function CommentsProvider({
       togglePanel,
       upsertComment,
       removeComment,
+      latestVersion,
+      selectedVersion,
+      pendingAnchor,
+      setPendingAnchor,
+      filter,
+      setFilter,
+      activeId,
+      selectThread,
+      revealThread,
+      frameRef,
+      composerRef,
+      postToFrame,
     }),
     [
       pageId,
@@ -147,6 +265,14 @@ export function CommentsProvider({
       togglePanel,
       upsertComment,
       removeComment,
+      latestVersion,
+      selectedVersion,
+      pendingAnchor,
+      filter,
+      activeId,
+      selectThread,
+      revealThread,
+      postToFrame,
     ],
   );
 

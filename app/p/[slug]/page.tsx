@@ -10,6 +10,8 @@ import {
   type CurrentUser,
   type PageComment,
 } from "@/components/comments/types";
+import { ViewerFrame } from "@/components/comments/viewer-frame";
+import { ShareDialog } from "@/components/share/share-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,26 +20,38 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { PresenceAvatars } from "@/components/viewer/presence-avatars";
+import { VersionSelect } from "@/components/viewer/version-select";
 import { createClient } from "@/lib/supabase/server";
 
-import { CopyLinkButton } from "./copy-link-button";
 import { ViewerSkeleton } from "./viewer-skeleton";
 
 type ViewerParams = Promise<{ slug: string }>;
+type ViewerSearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-// Wave-1 columns this view needs. Local until lib/database.types.ts exists.
+type Visibility = "public" | "unlisted" | "private";
+
+// Columns this view needs. Local until lib/database.types.ts has wave 2.
 type ViewerPage = {
   id: string;
   owner_id: string;
   slug: string;
   title: string;
+  version: number;
+  visibility: string;
   comments: PageComment[] | null;
 };
 
-export default function PageViewerRoute({ params }: { params: ViewerParams }) {
+export default function PageViewerRoute({
+  params,
+  searchParams,
+}: {
+  params: ViewerParams;
+  searchParams: ViewerSearchParams;
+}) {
   return (
     <Suspense fallback={<ViewerSkeleton />}>
-      <Viewer params={params} />
+      <Viewer params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
@@ -46,15 +60,41 @@ function asString(value: unknown) {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-async function Viewer({ params }: { params: ViewerParams }) {
-  const { slug } = await params;
-  const supabase = await createClient();
+function asVisibility(value: string): Visibility {
+  return value === "public" || value === "private" ? value : "unlisted";
+}
+
+/** `?v=<n>` selects an older version; anything else means the latest. */
+function parseSelectedVersion(
+  raw: string | string[] | undefined,
+  latest: number,
+) {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (!value || !/^[1-9]\d{0,8}$/.test(value)) return null;
+  const version = Number(value);
+  return version < latest ? version : null;
+}
+
+async function Viewer({
+  params,
+  searchParams,
+}: {
+  params: ViewerParams;
+  searchParams: ViewerSearchParams;
+}) {
+  const [{ slug }, query, supabase] = await Promise.all([
+    params,
+    searchParams,
+    createClient(),
+  ]);
 
   const [claimsResult, pageResult] = await Promise.all([
     supabase.auth.getClaims(),
     supabase
       .from("pages")
-      .select(`id, owner_id, slug, title, comments(${COMMENT_COLUMNS})`)
+      .select(
+        `id, owner_id, slug, title, version, visibility, comments(${COMMENT_COLUMNS})`,
+      )
       .eq("slug", slug)
       .order("created_at", { referencedTable: "comments", ascending: true })
       .maybeSingle<ViewerPage>(),
@@ -86,7 +126,11 @@ async function Viewer({ params }: { params: ViewerParams }) {
       }
     : null;
   const isOwner = currentUser?.id === page.owner_id;
-  const rawUrl = `/raw/${page.slug}`;
+  const selectedVersion = parseSelectedVersion(query.v, page.version);
+  const rawUrl =
+    selectedVersion === null
+      ? `/raw/${page.slug}`
+      : `/raw/${page.slug}?v=${selectedVersion}`;
 
   return (
     <CommentsProvider
@@ -96,9 +140,11 @@ async function Viewer({ params }: { params: ViewerParams }) {
       pageOwnerId={page.owner_id}
       initialComments={page.comments ?? []}
       currentUser={currentUser}
+      latestVersion={page.version}
+      selectedVersion={selectedVersion}
     >
       <div className="flex h-[calc(100svh-3.5rem)] flex-col overflow-hidden">
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-2 sm:px-3">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <TooltipProvider delayDuration={300}>
               <Tooltip>
@@ -113,14 +159,32 @@ async function Viewer({ params }: { params: ViewerParams }) {
               </Tooltip>
             </TooltipProvider>
             {isOwner ? (
-              <Badge variant="secondary" className="shrink-0">
+              <Badge
+                variant="secondary"
+                className="hidden shrink-0 sm:inline-flex"
+              >
                 Yours
               </Badge>
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <CopyLinkButton slug={page.slug} />
-            <Button asChild variant="ghost" size="sm">
+            <div className="hidden items-center sm:flex">
+              <PresenceAvatars slug={page.slug} currentUser={currentUser} />
+            </div>
+            <VersionSelect
+              pageId={page.id}
+              slug={page.slug}
+              latestVersion={page.version}
+              selectedVersion={selectedVersion}
+              isOwner={isOwner}
+            />
+            <ShareDialog
+              slug={page.slug}
+              title={page.title}
+              visibility={asVisibility(page.visibility)}
+              isOwner={isOwner}
+            />
+            <Button asChild variant="ghost" size="sm" className="px-2 sm:px-3">
               <a
                 href={rawUrl}
                 target="_blank"
@@ -135,12 +199,7 @@ async function Viewer({ params }: { params: ViewerParams }) {
           </div>
         </div>
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <iframe
-            sandbox="allow-scripts allow-forms allow-popups"
-            src={rawUrl}
-            title={page.title}
-            className="h-full w-full flex-1 border-0 bg-white"
-          />
+          <ViewerFrame src={rawUrl} title={page.title} />
           <CommentsPanel />
         </div>
       </div>

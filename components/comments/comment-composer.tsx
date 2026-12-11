@@ -3,8 +3,9 @@
 import { useState, useTransition } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
-import { Send } from "lucide-react";
+import { Send, X } from "lucide-react";
 import { toast } from "sonner";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -12,13 +13,21 @@ import { Textarea } from "@/components/ui/textarea";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
+import { AnchorQuote } from "./badges";
 import { useComments } from "./comments-provider";
-import { COMMENT_COLUMNS, MAX_COMMENT_LENGTH, type PageComment } from "./types";
+import {
+  COMMENT_COLUMNS,
+  MAX_COMMENT_LENGTH,
+  type Anchor,
+  type PageComment,
+} from "./types";
 
 function insertErrorMessage(code: string | undefined) {
   switch (code) {
     case "23514":
       return `Comments must be 1 to ${MAX_COMMENT_LENGTH} characters.`;
+    case "23503":
+      return "This page no longer exists.";
     case "42501":
       return "You can't comment on this page.";
     default:
@@ -26,18 +35,68 @@ function insertErrorMessage(code: string | undefined) {
   }
 }
 
+function PendingSelection({
+  anchor,
+  onDismiss,
+}: {
+  anchor: Anchor;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted-foreground">
+          Comment on selection
+        </span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-6"
+          aria-label="Remove the selection"
+          onClick={onDismiss}
+        >
+          <X />
+        </Button>
+      </div>
+      <AnchorQuote anchor={anchor} />
+    </div>
+  );
+}
+
 export function CommentComposer() {
-  const { pageId, slug, currentUser, upsertComment } = useComments();
+  const {
+    pageId,
+    slug,
+    currentUser,
+    upsertComment,
+    pendingAnchor,
+    setPendingAnchor,
+    setFilter,
+    latestVersion,
+    selectedVersion,
+    composerRef,
+  } = useComments();
   const [body, setBody] = useState("");
   const [isPending, startTransition] = useTransition();
 
+  const selection = pendingAnchor ? (
+    <PendingSelection
+      anchor={pendingAnchor}
+      onDismiss={() => setPendingAnchor(null)}
+    />
+  ) : null;
+
   if (!currentUser) {
     return (
-      <Button asChild variant="outline" className="w-full">
-        <Link href={`/auth/login?next=${encodeURIComponent(`/p/${slug}`)}`}>
-          Sign in to comment
-        </Link>
-      </Button>
+      <div className="flex flex-col gap-2">
+        {selection}
+        <Button asChild variant="outline" className="w-full">
+          <Link href={`/auth/login?next=${encodeURIComponent(`/p/${slug}`)}`}>
+            Sign in to comment
+          </Link>
+        </Button>
+      </div>
     );
   }
 
@@ -55,15 +114,19 @@ export function CommentComposer() {
       toast.error(`Comments can be at most ${MAX_COMMENT_LENGTH} characters.`);
       return;
     }
+    const anchor = pendingAnchor;
     startTransition(async () => {
-      const supabase = createClient();
-      const { data, error } = await supabase
+      // Untyped until lib/database.types.ts has the wave-2 columns.
+      const db = createClient() as unknown as SupabaseClient;
+      const { data, error } = await db
         .from("comments")
         .insert({
           page_id: pageId,
           body: text,
           author_name: user.name,
           author_avatar: user.avatar,
+          anchor,
+          version: selectedVersion ?? latestVersion,
         })
         .select(COMMENT_COLUMNS)
         .single<PageComment>();
@@ -73,8 +136,13 @@ export function CommentComposer() {
         return;
       }
       setBody("");
-      // Commit now so the new comment can be scrolled into view.
-      flushSync(() => upsertComment(data));
+      // Keep a newer selection the reader made while this one was sending.
+      setPendingAnchor((current) => (current === anchor ? null : current));
+      // Commit now so the new thread is visible and can be scrolled into view.
+      flushSync(() => {
+        setFilter((filter) => (filter === "resolved" ? "open" : filter));
+        upsertComment(data);
+      });
       document
         .getElementById(`comment-${data.id}`)
         ?.scrollIntoView({ block: "nearest" });
@@ -89,10 +157,12 @@ export function CommentComposer() {
         if (!isPending) submit();
       }}
     >
+      {selection}
       <Label htmlFor="comment-body" className="sr-only">
-        Add a comment
+        {pendingAnchor ? "Comment on the selected text" : "Add a comment"}
       </Label>
       <Textarea
+        ref={composerRef}
         id="comment-body"
         value={body}
         onChange={(event) => setBody(event.target.value)}
@@ -102,7 +172,9 @@ export function CommentComposer() {
             event.currentTarget.form?.requestSubmit();
           }
         }}
-        placeholder={`Comment as ${user.name}`}
+        placeholder={
+          pendingAnchor ? "Comment on the selection" : `Comment as ${user.name}`
+        }
         rows={3}
         maxLength={MAX_COMMENT_LENGTH}
         disabled={isPending}
